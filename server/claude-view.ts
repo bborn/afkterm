@@ -122,8 +122,11 @@ export function liveClaudePrompt(text:string):Prompt|undefined {
 }
 
 // Claude's spinner line ("esc to interrupt") is on screen while a turn is running.
+// Claude's spinner line: "✻ Thinking… (12s · esc to interrupt)" in older versions,
+// "✳ Seasoning… (1m 20s · ↓ 2.1k tokens)" in newer ones.
+const SPINNER=/^\s*[^\s\w]\s+[^\n]*…\s*\((?:\d+h\s*)?(?:\d+m\s*)?\d+s\b/u;
 export function claudeWorking(text:string):boolean {
-  return text.split("\n").slice(-20).some(line=>/esc to interrupt/i.test(line));
+  return text.split("\n").slice(-20).some(line=>/esc to interrupt/i.test(line) || SPINNER.test(line));
 }
 
 // The mode Claude shows above its input, e.g. "⏸ plan mode on (shift+tab to cycle)".

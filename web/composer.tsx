@@ -11,10 +11,12 @@ const finePointer=()=>window.matchMedia("(pointer: fine)").matches;
 
 // The message box. In Claude mode it sends one bracketed paste plus Enter, with
 // attachment paths; in terminal mode it types the text and presses Enter.
-export function Composer({sessionId,mode,agent="Claude",disabled,sendClaude,sendText}:{
+export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,sendClaude,sendText}:{
   agent?:string;
+  // The agent is busy and can take a message right away (Claude's ctrl+enter).
+  sendNow?:boolean;
   sessionId:string; mode:"claude"|"terminal"; disabled:boolean;
-  sendClaude:(text:string,files:Upload[])=>Promise<void>;
+  sendClaude:(text:string,files:Upload[],now?:boolean)=>Promise<void>;
   sendText:(text:string)=>Promise<void>;
 }) {
   const draftKey=`draft:${sessionId}`;
@@ -96,13 +98,13 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendClaude,send
   const canSend=!disabled && !sending && !uploading && (mode==="claude"?!!text.trim() || ready.length>0:text.length>0);
 
   // Clear right away so sending feels instant; put the draft back if it fails.
-  async function send(spoken?:string) {
+  async function send(spoken?:string,now=false) {
     if(spoken===undefined?!canSend:disabled || sending || uploading)return;
     const draft={text:spoken ?? text,files};
     setSending(true);setError("");setText("");setFiles([]);
     input.current?.focus();
     try {
-      if(mode==="claude")await sendClaude(draft.text.trim(),ready);
+      if(mode==="claude")await sendClaude(draft.text.trim(),ready,now && sendNow);
       else await sendText(draft.text);
     } catch(e){
       setError(errorMessage(e));
@@ -163,6 +165,10 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendClaude,send
       </button>)}
     </div>}
     {error && <p className="composer-error" role="alert">{error}</p>}
+    {sendNow && mode==="claude" && !voiceOn && canSend && <div className="send-now-row">
+      <span className="send-now-hint">Send queues it until {agent} is done.</span>
+      <button type="button" className="send-now" onMouseDown={e=>e.preventDefault()} onClick={()=>void send(undefined,true)}>Send now{finePointer()?<kbd>⌃↵</kbd>:null}</button>
+    </div>}
     {!voiceOn && files.length>0 && <div className="tiles">{files.map(f=><AttachmentTile key={f.id} name={f.name} src={f.preview}
       state={f.error?"error":f.upload?"ready":"uploading"} error={f.error}
       remove={()=>{if(f.preview)URL.revokeObjectURL(f.preview);setFiles(list=>list.filter(a=>a.id!==f.id));}} />)}</div>}
@@ -195,6 +201,8 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendClaude,send
           }}
           onKeyDown={e=>{
             if(e.key!=="Enter" || e.nativeEvent.isComposing)return;
+            // Like Claude: Enter queues while it's working, ctrl+Enter sends now.
+            if(e.ctrlKey && sendNow && mode==="claude"){e.preventDefault();void send(undefined,true);return;}
             if(e.metaKey || e.ctrlKey || ((finePointer() || mode==="terminal") && !e.shiftKey)){e.preventDefault();void send();}
           }} />
           {/* Clearing a long draft by holding delete is slow on a phone. Undo stays for a few seconds after. */}

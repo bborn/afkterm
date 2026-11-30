@@ -104,6 +104,9 @@ export type Upload=z.infer<typeof uploadSchema>;
 export const claudeSendSchema=z.object({
   text:z.string().max(16000).refine(s=>!/[\x00\x1b]/.test(s),"Terminal control sequences are not supported in chat"),
   files:z.array(uploadSchema).max(10),
+  // Claude's "send now" (ctrl+enter): stop what it's doing and take this message,
+  // in place of waiting in the queue until its turn ends.
+  now:z.boolean().optional(),
 }).strict();
 export type ClaudeSend=z.infer<typeof claudeSendSchema>;
 

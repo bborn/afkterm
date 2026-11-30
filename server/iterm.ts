@@ -190,5 +190,6 @@ export async function sendClaude(sessionId:string,input:ClaudeSend,signal:AbortS
   }
   const text=[input.text,...paths.map(path=>`Attached file: ${path}`)].filter(Boolean).join("\n");
   if(!text || text.length>16000)throw Error("Message must contain between 1 and 16,000 characters.");
-  return type(sessionId,`\x1b[200~${text}\x1b[201~\r`,signal);
+  // Send now is ctrl+enter, in the form Claude reads it (kitty keyboard).
+  return type(sessionId,`\x1b[200~${text}\x1b[201~${input.now?"\x1b[13;5u":"\r"}`,signal);
 }

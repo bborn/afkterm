@@ -75,10 +75,10 @@ export function SessionView({sessionId,session,sessions,gone,back,open,refreshLi
     if(left.length!==pending.length)setPending(left);
   },[claude?.messages,pending]);
   const question=claude?.question;
-  const sendClaude=async(text:string,files:Upload[])=>{
+  const sendClaude=async(text:string,files:Upload[],now=false)=>{
     const item={id:crypto.randomUUID(),text:[text,...files.map(f=>`📎 ${f.name}`)].filter(Boolean).join("\n"),match:text.trim() || "Attached file:",at:Date.now()};
     atBottom.current=true;setPending(p=>[...p,item]);
-    try {await api.sendClaude(sessionId,{text,files});}
+    try {await api.sendClaude(sessionId,now?{text,files,now}:{text,files});}
     catch(e){setPending(p=>p.filter(x=>x.id!==item.id));throw e;}
   };
   // Hidden once you've sent something, until Claude's next turn.
@@ -207,7 +207,7 @@ export function SessionView({sessionId,session,sessions,gone,back,open,refreshLi
           onClick={()=>void sendClaude(r,[]).catch(e=>setActionError(errorMessage(e)))}>{r}</button>)}
       </div>}
       <Composer sessionId={sessionId} agent={name} mode={chat || (claude && mode==="chat")?"claude":"terminal"} disabled={gone}
-        sendClaude={sendClaude}
+        sendClaude={sendClaude} sendNow={working && (claude?.agent ?? "claude")==="claude"}
         sendText={async text=>{await api.action(sessionId,{kind:"send",text,enter:true});atBottom.current=true;}} />
     </div>
     <TabDrawer sessions={sessions} currentId={sessionId} open={drawerOpen} offset={drawerX} width={drawerWidth}

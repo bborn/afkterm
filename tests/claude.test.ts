@@ -63,6 +63,8 @@ test("detects a running Claude turn from its spinner line",async()=>{
   const {claudeWorking}=await import("../server/claude-view");
   assert.equal(claudeWorking("⏺ Reading\n\n✻ Thinking… (12s · esc to interrupt)\n> "),true);
   assert.equal(claudeWorking("Done.\n> "),false);
+  assert.equal(claudeWorking("⏺ Bash(sleep 60)\n\n✳ Seasoning… (1m 20s · ↓ 2.1k tokens)\n  ⎿  Tip: Share Claude Code\n❯ "),true);
+  assert.equal(claudeWorking("✻ Brewed for 2m 3s\n❯ "),false);
 });
 test("AskUserQuestion menus with descriptions and a separated trailing option",async()=>{
   const {liveClaudePrompt}=await import("../server/claude-view");

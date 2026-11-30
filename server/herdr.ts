@@ -229,7 +229,9 @@ async function claudeView(t:Terminal,text:string,signal:AbortSignal) {
     return agentView(agent,process,t.address,text,t.status?.state==="working",signal,path=>transcripts.set(t.address,path));
   }
   if(!pid || !started)return {source:"screen" as const,identity:t.address,messages:[],...liveClaudeState(text)};
-  return claudeViewFor({pid,tty:"",foreground:pid,group:pid,started,command:"claude"},text,signal,path=>transcripts.set(t.address,path));
+  const view=await claudeViewFor({pid,tty:"",foreground:pid,group:pid,started,command:"claude"},text,signal,path=>transcripts.set(t.address,path));
+  // Herdr knows when Claude is working even when its spinner isn't on screen.
+  return view && !view.working && t.status?.state==="working" && !view.prompt && !view.question && !view.menu?{...view,working:true}:view;
 }
 
 export async function preview(sessionId:string,signal:AbortSignal,lines=SCREEN_LINES) {
@@ -374,7 +376,12 @@ export async function sendClaude(sessionId:string,input:ClaudeSend,signal:AbortS
   }
   const text=[input.text,...paths.map(path=>`Attached file: ${path}`)].filter(Boolean).join("\n");
   if(!text || text.length>16000)throw Error("Message must contain between 1 and 16,000 characters.");
-  if(agent==="claude")await hc.type(sessionId,`\x1b[200~${text}\x1b[201~\r`);
+  if(agent==="claude" && input.now){
+    await hc.type(sessionId,`\x1b[200~${text}\x1b[201~`);
+    await new Promise(r=>setTimeout(r,PASTE_SETTLE));
+    await hc.call("terminal.keys",{terminal:sessionId,keys:["ctrl+enter"]});
+  }
+  else if(agent==="claude")await hc.type(sessionId,`\x1b[200~${text}\x1b[201~\r`);
   else {
     // Codex and Antigravity can take an Enter that arrives with the paste as a new
     // line, so give them a moment to finish the paste first.

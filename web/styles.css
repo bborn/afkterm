@@ -376,3 +376,9 @@ button.tool-summary.file-link { text-align: left; min-height: 20px; color: var(-
 /* Files dragged onto the page, such as a screenshot from the corner of an iPhone. */
 .drop-overlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(10,10,12,.72); pointer-events: none; }
 .drop-overlay span { border: 2px dashed #6b6b75; border-radius: 18px; padding: 28px 24px; color: #e8e8ec; font-size: 17px; text-align: center; max-width: 320px; }
+
+/* While the agent works: Send queues the message, Send now interrupts with it. */
+.send-now-row { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin: 0 0 6px; }
+.send-now-hint { flex: 1; min-width: 0; color: #8e8e96; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.send-now { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--accent); border-radius: 14px; padding: 5px 12px; font-size: 13.5px; }
+.send-now kbd { font: inherit; font-size: 11.5px; color: #8e8e96; }
