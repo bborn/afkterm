@@ -36,7 +36,8 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
   // More than one line, typed or wrapped.
   useEffect(()=>{
     const el=input.current;if(!el){setMultiline(false);return;}
-    setMultiline(text.includes("\n") || el.scrollHeight>parseFloat(getComputedStyle(el).lineHeight)*1.6+18);
+    const css=getComputedStyle(el);
+    setMultiline(text.includes("\n") || el.scrollHeight>parseFloat(css.lineHeight)*1.6+parseFloat(css.paddingTop)+parseFloat(css.paddingBottom));
   },[text]);
   useEffect(()=>{try{text?localStorage.setItem(draftKey,text):localStorage.removeItem(draftKey);}catch{}},[text,draftKey]);
   useLayoutEffect(()=>{

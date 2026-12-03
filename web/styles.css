@@ -203,6 +203,26 @@ button:disabled { opacity: .45; cursor: default; }
 .send[data-held] { background: var(--red); color: #fff; transform: scale(1.18); }
 .voice-meter[data-cancel] { border-color: var(--red); }
 .voice-meter[data-cancel] .voice-hint { color: var(--red); }
+/* Phones: bigger targets for thumbs at the bottom of the screen. */
+@media (pointer: coarse) {
+  .composer-row { gap: 12px; }
+  .keys { gap: 10px; padding-top: 8px; padding-bottom: 6px; }
+  .round-button { width: 48px; height: 48px; }
+  .round-button svg { width: 26px; height: 26px; }
+  .composer textarea { padding: 13px 16px; font-size: 17px; border-radius: 24px; }
+  .field[data-clear] textarea { padding-right: 44px; }
+  .field-clear { top: 9px; right: 8px; width: 30px; height: 30px; }
+  .voice-meter { height: 48px; border-radius: 24px; }
+  .voice-hint { font-size: 15px; }
+  .key { height: 42px; min-width: 50px; font-size: 14px; border-radius: 10px; }
+  .mode-chip, .key-more { font-size: 14px; }
+  .send-now { padding: 9px 16px; font-size: 15px; border-radius: 18px; }
+  .suggestion { padding: 12px 14px; }
+  .prompt-options { gap: 10px; }
+  .prompt-option { min-height: 52px; padding: 13px 14px; font-size: 15px; }
+  .tile-remove { width: 28px; height: 28px; right: -9px; top: -9px; }
+  .tiles { padding-top: 10px; padding-right: 10px; gap: 12px; }
+}
 .composer-error { margin: 0 0 6px; color: #ff8a84; font-size: 13px; }
 /* Attachments: thumbnails for images, an icon and the name for other files. One row; scroll sideways when there are many. */
 .tiles { display: flex; gap: 8px; overflow-x: auto; padding: 7px 8px 4px 2px; margin-bottom: 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
