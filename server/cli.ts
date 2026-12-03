@@ -19,14 +19,17 @@ Usage:
   afkterm restart     Restart the background server (e.g. after upgrading).
   afkterm logs        Show recent log output.
   afkterm uninstall   Remove the login agent and stop serving it on the tailnet.
+  afkterm apns <AuthKey_XXXXXXXXXX.p8> --team <team-id> [--key-id <id>] [--topic <bundle-id>]
+      Notify the afkterm iPhone app. Make the key in your Apple developer
+      account under Keys, with Apple Push Notifications service checked.
   afkterm start [--demo]
       Run the server in the foreground. --demo serves made-up sessions on
       http://127.0.0.1:<port> with no Tailscale needed.
 `;
 
-type Flags={login:string[];port?:number;httpsPort?:number;demo:boolean;reset:boolean;backend?:Config["backend"]};
+type Flags={login:string[];port?:number;httpsPort?:number;demo:boolean;reset:boolean;backend?:Config["backend"];args:string[];team?:string;keyId?:string;topic?:string};
 function parse(argv:string[]):{command:string;flags:Flags} {
-  const flags:Flags={login:[],demo:false,reset:false};
+  const flags:Flags={login:[],demo:false,reset:false,args:[]};
   const [command="help",...rest]=argv;
   const number=(value:string|undefined,name:string)=>{const n=Number(value);if(!Number.isInteger(n) || n<1 || n>65535)throw new Error(`${name} needs a port number.`);return n;};
   for(let i=0;i<rest.length;i++){
@@ -41,6 +44,10 @@ function parse(argv:string[]):{command:string;flags:Flags} {
       flags.backend=value;
     }
     else if(arg==="--reset")flags.reset=true;
+    else if(arg==="--team")flags.team=rest[++i];
+    else if(arg==="--key-id")flags.keyId=rest[++i];
+    else if(arg==="--topic")flags.topic=rest[++i];
+    else if(!arg.startsWith("-") && command==="apns")flags.args.push(arg);
     else throw new Error(`Unknown option ${arg}\n\n${HELP}`);
   }
   return {command,flags};
@@ -157,6 +164,16 @@ async function main() {
   }
   if(command==="logs"){
     try {say(readFileSync(LOG_FILE,"utf8").split("\n").slice(-60).join("\n"));} catch {say(`No log yet at ${LOG_FILE}`);}
+    return;
+  }
+  if(command==="apns"){
+    const {saveApns,keyIdFromName,APNS_FILE}=await import("./apns");
+    const [keyFile]=flags.args;
+    if(!keyFile || !flags.team)throw new Error("Usage: afkterm apns <AuthKey_XXXXXXXXXX.p8> --team <team-id>\n\nYour team ID is in your Apple developer account, under Membership details.");
+    if(!flags.keyId && !keyIdFromName(keyFile))throw new Error("Pass --key-id: the 10-character ID Apple shows next to the key.");
+    const saved=saveApns({keyFile,keyId:flags.keyId,teamId:flags.team,topic:flags.topic},APNS_FILE);
+    say(`Saved key ${saved.keyId} for ${saved.topic} in ${APNS_FILE}. You can delete the downloaded file.`);
+    if(await setup.agentState()==="running"){await setup.restartAgent();say("Restarted afkterm. In the iPhone app, turn on notifications from the bell.");}
     return;
   }
   if(command==="uninstall"){

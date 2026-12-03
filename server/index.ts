@@ -14,7 +14,8 @@ import { MAX_UPLOAD_BYTES, saveUpload } from "./uploads";
 import { FileError, fileRules, FileTokens, listFolder, serveFile, statFiles, type FileRules } from "./files";
 import { MAX_AUDIO_BYTES, whisper, type Transcriber } from "./voice";
 import { kokoro, MAX_SPEECH_CHARS, type Speaker } from "./speech";
-import { Push, pushOnSchema } from "./push";
+import { apnsSender, loadApns } from "./apns";
+import { Push, PUSH_FILE, pushOnSchema } from "./push";
 
 export interface Backend {
   list(signal:AbortSignal):Promise<SessionList>;
@@ -96,11 +97,12 @@ export function createApp({backend,auth,staticDir,voice=whisper,speaker=kokoro,f
     if(!hasKey(key,auth))throw new HttpError(401,"This device isn't paired yet.",{pairing:true});
     const phone=typeof req.headers["x-push-id"]==="string"?req.headers["x-push-id"]:undefined;
     push?.touch(phone);
-    if(path==="/api/push" && method==="GET")return send(200,push?{key:push.publicKey,on:!!phone && push.has(phone)}:{key:""});
+    if(path==="/api/push" && method==="GET")return send(200,push?{key:push.publicKey,app:push.app,on:!!phone && push.has(phone)}:{key:"",app:false});
     if(path==="/api/push/on" && method==="POST"){
       if(!push)throw new HttpError(501,"Notifications aren't available.");
-      const {subscription,done}=await json(req,pushOnSchema);
-      return send(200,{id:push.on(subscription,done)});
+      const {done,...device}=await json(req,pushOnSchema);
+      if("app" in device && !push.app)throw new HttpError(409,"This Mac isn't set up to notify the iPhone app yet. On the Mac, run: afkterm apns <key file>");
+      return send(200,{id:push.on(device,done,phone)});
     }
     if(path==="/api/push/off" && method==="POST"){if(phone)push?.off(phone);return send(200,{});}
     if(path==="/api/pair-code" && method==="POST")return send(200,{code:pairing.create()});
@@ -230,6 +232,11 @@ export function createApp({backend,auth,staticDir,voice=whisper,speaker=kokoro,f
   return {server,live};
 }
 
+function newPush() {
+  const apns=loadApns();
+  return new Push(PUSH_FILE,undefined,undefined,apns?apnsSender(apns):null);
+}
+
 // The built web app: dist/web next to the bundled CLI, or ../dist/web in development.
 function staticRoot() {
   const here=fileURLToPath(new URL(".",import.meta.url));
@@ -240,7 +247,7 @@ export async function startServer({port,auth,fake=false,terminals="iterm"}:{port
   if(!fake && !auth.key)throw new Error("No device secret configured. Run `afkterm setup`.");
   if(!auth.allowedLogins.size && !auth.allowLocal)throw new Error("No Tailscale login is allowed. Run `afkterm setup`, or set AFKTERM_ALLOWED_LOGINS.");
   const backend:Backend=fake?(await import("./fake")).fake:terminals==="herdr"?await import("./herdr"):await import("./iterm");
-  const {server}=createApp({backend,auth,staticDir:staticRoot(),push:fake?undefined:new Push()});
+  const {server}=createApp({backend,auth,staticDir:staticRoot(),push:fake?undefined:newPush()});
   // Loopback only: other devices reach afkterm solely through Tailscale Serve.
   await new Promise<void>((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",()=>resolve());});
   console.log(`afkterm listening on http://127.0.0.1:${port}${fake?" (demo data)":terminals==="herdr"?" (Herdr)":""}`);

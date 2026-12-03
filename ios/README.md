@@ -10,8 +10,25 @@ without a new build. The app adds what Safari can't do:
   phone when it can, and shows your words while you talk. In a browser, afkterm
   still records for whisper on the Mac.
 
-Notifications still need the Home Screen web app for now: iOS only delivers web
-push to Safari and Home Screen apps. Native push (APNs) is the next step.
+- **Notifications from Apple's push service.** Tap the bell in the app to get a
+  notification when an agent needs you. iOS only delivers web push to Safari
+  and Home Screen apps, so the Mac sends these to the app directly. Tapping one
+  opens that agent, and the icon badge shows how many agents need you.
+
+## Notifications
+
+The Mac needs an Apple push key once:
+
+1. In your Apple developer account, open Certificates, Identifiers & Profiles →
+   Keys, and add a key with **Apple Push Notifications service (APNs)** checked.
+   Download it (you can only download it once). The file is named
+   `AuthKey_<key ID>.p8`.
+2. On the Mac, run `afkterm apns ~/Downloads/AuthKey_XXXXXXXXXX.p8 --team <team ID>`.
+   Your team ID is under Membership details. afkterm keeps a copy in
+   `~/.afkterm/apns.json` (readable only by you) and restarts.
+3. In the app, tap the bell and choose when you want to hear from it.
+
+If you build the app under your own bundle ID, pass it with `--topic`.
 
 ## Connecting
 

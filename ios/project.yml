@@ -17,6 +17,11 @@ targets:
       - path: Afkterm
         excludes:
           - "Resources/Info.plist"
+    # Push notifications. Builds signed for TestFlight get the production value.
+    entitlements:
+      path: Afkterm/Resources/Afkterm.entitlements
+      properties:
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bborn.afkterm

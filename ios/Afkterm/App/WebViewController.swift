@@ -23,8 +23,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         // Safari's tokens keep the page's checks happy; afkterm-ios lets it know it's in the app.
         config.applicationNameForUserAgent = "Mobile/15E148 Safari/604.1 afkterm-ios/1"
         let content = WKUserContentController()
-        content.addUserScript(WKUserScript(source: "window.afktermNative={version:1,speech:true};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        content.addUserScript(WKUserScript(source: "window.afktermNative={version:1,speech:true,push:true};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.add(MessageHandler { [weak self] body in self?.speech.receive(body) }, name: "afktermSpeech")
+        content.add(MessageHandler { body in PushBridge.shared.receive(body) }, name: "afktermPush")
         config.userContentController = content
 
         let web = WKWebView(frame: .zero, configuration: config)
@@ -39,6 +40,8 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         web.uiDelegate = self
         if #available(iOS 16.4, *) { web.isInspectable = true }
         speech.webView = web
+        PushBridge.shared.webView = web
+        PushBridge.shared.open = { [weak self] path in self?.open(path: path) }
         webView = web
 
         let root = UIView()
@@ -79,6 +82,18 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         shown = ServerAddress.origin(url)
         problem.isHidden = true
         webView.load(URLRequest(url: url))
+    }
+
+    // A tapped notification: switch to the agent in the running page, or load it.
+    private func open(path: String) {
+        // Opened from a notification before the page has loaded: start at the agent.
+        guard let base = shown ?? ServerAddress.current, let url = URL(string: path, relativeTo: base)?.absoluteURL else { return }
+        if let current = webView.url, isMac(current), !webView.isLoading, problem.isHidden {
+            let detail = (try? JSONSerialization.data(withJSONObject: ["url": path])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('afkterm-open',{detail:\(detail)}))", completionHandler: nil)
+        } else {
+            load(url)
+        }
     }
 
     private func reload() {
