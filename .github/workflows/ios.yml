@@ -7,7 +7,8 @@
 #                 ASC_ISSUER_ID   App Store Connect API issuer id
 #                 ASC_KEY_P8      contents of AuthKey_<id>.p8
 #               Signing goes through the API key with cloud-managed signing, so
-#               there are no certificates or Apple ID logins to keep.
+#               there are no certificates or Apple ID logins to keep. The
+#               development certificate each runner makes is revoked at the end.
 #
 # The monthly run keeps a fresh build on TestFlight, where builds expire after 90 days.
 name: iOS build
@@ -114,7 +115,23 @@ jobs:
             output_directory:build \
             output_name:afkterm \
             xcargs:"-allowProvisioningUpdates -authenticationKeyPath $KEY_PATH -authenticationKeyID ${ASC_KEY_ID} -authenticationKeyIssuerID ${ASC_ISSUER_ID} CURRENT_PROJECT_VERSION=${GITHUB_RUN_NUMBER}"
+          # The export must have re-signed for distribution, with production push.
+          rm -rf build/ipa && mkdir -p build/ipa
+          unzip -q build/afkterm.ipa -d build/ipa
+          codesign -d --entitlements :- build/ipa/Payload/afkterm.app > build/entitlements.plist
+          APS=$(/usr/libexec/PlistBuddy -c "Print :aps-environment" build/entitlements.plist)
+          echo "aps-environment=$APS"
+          if [ "$APS" != "production" ]; then
+            echo "::error::The signed app has aps-environment=$APS, so notifications wouldn't arrive."
+            exit 1
+          fi
           fastlane run upload_to_testflight \
             api_key_path:fastlane/asc_key.json \
             ipa:build/afkterm.ipa \
             skip_waiting_for_build_processing:true
+
+      # Every fresh runner gets a new development certificate from Apple; revoke
+      # this one so they don't reach Apple's limit.
+      - name: Revoke this runner's development certificate
+        if: always() && steps.gate.outputs.ready == 'true'
+        run: ruby ci/revoke-runner-certs.rb "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$PWD/fastlane/keys/AuthKey_${ASC_KEY_ID}.p8"
