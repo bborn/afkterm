@@ -179,7 +179,7 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
           {voice.state==="transcribing"?<span className="voice-hint">Transcribing…</span>:<>
             <span className="voice-dot" style={{transform:`scale(${1+voice.level*1.2})`}} />
             <span>{seconds}</span>
-            <span className="voice-hint truncate">{!held?"Listening…":cancelling?"Release to cancel":"Release to send, slide ← to cancel"}</span>
+            <span className="voice-hint truncate">{cancelling?"Release to cancel":voice.partial?(voice.partial.length>60?`…${voice.partial.slice(-60)}`:voice.partial):!held?"Listening…":"Release to send, slide ← to cancel"}</span>
           </>}
         </div>
         {!held && <button type="button" className="round-button attach" aria-label="Stop and edit" disabled={voice.state==="transcribing"} onClick={()=>void finishVoice(true)}><EditIcon /></button>}

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "./api";
+import { nativeSpeech, useNativeVoice } from "./native-speech";
 
 // Whether the Mac can transcribe, asked once per app load.
 let available:Promise<boolean>|null=null;
 export function useVoiceAvailable() {
   const [ok,setOk]=useState(false);
   useEffect(()=>{
+    if(nativeSpeech()){setOk(true);return;}
     if(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==="undefined")return;
     available??=api.me().then(me=>!!me.voice,()=>{available=null;return false;});
     let live=true;
@@ -18,8 +20,15 @@ export function useVoiceAvailable() {
 type Recording={stream:MediaStream;recorder:MediaRecorder;chunks:Blob[];started:number;audio:AudioContext;loudest:number;meteredFrames:number};
 export type VoiceState="idle"|"recording"|"transcribing";
 
-// start() to record, then stop() to get the text back from whisper on the Mac.
+// In the iPhone app, Apple's speech recognition; in a browser, whisper on the Mac.
+// Which one never changes while the page is open, so the hooks run in a steady order.
 export function useVoice(onError:(message:string)=>void) {
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  return nativeSpeech()?useNativeVoice(onError):useRecordedVoice(onError);
+}
+
+// start() to record, then stop() to get the text back from whisper on the Mac.
+function useRecordedVoice(onError:(message:string)=>void) {
   const [state,setState]=useState<VoiceState>("idle");
   const [level,setLevel]=useState(0);
   const [seconds,setSeconds]=useState(0);
@@ -100,5 +109,5 @@ export function useVoice(onError:(message:string)=>void) {
     finally{setState("idle");}
   }
 
-  return {state,level,seconds,start,stop,cancel,wake};
+  return {state,level,seconds,partial:"",start,stop,cancel,wake};
 }

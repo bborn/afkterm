@@ -1,0 +1,120 @@
+# Builds the afkterm iPhone app (ios/) on GitHub's Macs, so no Xcode is needed
+# locally. Same setup as the InfluenceKit app.
+#
+#   compile     always: builds for the Simulator without signing, to check the Swift.
+#   testflight  on main, once these repo secrets exist (Settings → Secrets → Actions):
+#                 ASC_KEY_ID      App Store Connect API key id
+#                 ASC_ISSUER_ID   App Store Connect API issuer id
+#                 ASC_KEY_P8      contents of AuthKey_<id>.p8
+#               Signing goes through the API key with cloud-managed signing, so
+#               there are no certificates or Apple ID logins to keep.
+#
+# The monthly run keeps a fresh build on TestFlight, where builds expire after 90 days.
+name: iOS build
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 9 1 * *"
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+
+defaults:
+  run:
+    working-directory: ios
+
+jobs:
+  compile:
+    name: Compile (Simulator, unsigned)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build for Simulator (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Afkterm.xcodeproj \
+            -scheme Afkterm \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
+          # A delegate method whose signature drifted from WebKit's compiles with
+          # only a warning and is then never called. Treat that as a failure.
+          if grep -q "nearly matches" build.log; then
+            grep "nearly matches" build.log
+            echo "::error::A protocol method nearly matches its requirement and won't be called"
+            exit 1
+          fi
+
+  testflight:
+    name: Archive + upload to TestFlight
+    runs-on: macos-latest
+    needs: compile
+    if: ${{ github.ref == 'refs/heads/main' }}
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip if unconfigured
+        id: gate
+        run: |
+          if [ -z "$ASC_KEY_ID" ]; then
+            echo "App Store Connect secrets aren't set, so there's nothing to upload with."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Select Xcode
+        if: steps.gate.outputs.ready == 'true'
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install tooling and generate the project
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          brew install xcodegen
+          gem install fastlane --no-document
+          xcodegen generate
+          mkdir -p fastlane/keys
+          printf '%s' "$ASC_KEY_P8" > "fastlane/keys/AuthKey_${ASC_KEY_ID}.p8"
+
+      - name: Build, sign, and upload to TestFlight
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          jq -n \
+            --arg kid "$ASC_KEY_ID" \
+            --arg iss "$ASC_ISSUER_ID" \
+            --arg key "$(cat "fastlane/keys/AuthKey_${ASC_KEY_ID}.p8")" \
+            '{key_id:$kid, issuer_id:$iss, key:$key, in_house:false}' \
+            > fastlane/asc_key.json
+          KEY_PATH="$PWD/fastlane/keys/AuthKey_${ASC_KEY_ID}.p8"
+          # A new build number every run, so TestFlight never sees a duplicate.
+          fastlane run build_app \
+            project:Afkterm.xcodeproj \
+            scheme:Afkterm \
+            export_method:app-store \
+            output_directory:build \
+            output_name:afkterm \
+            xcargs:"-allowProvisioningUpdates -authenticationKeyPath $KEY_PATH -authenticationKeyID ${ASC_KEY_ID} -authenticationKeyIssuerID ${ASC_ISSUER_ID} CURRENT_PROJECT_VERSION=${GITHUB_RUN_NUMBER}"
+          fastlane run upload_to_testflight \
+            api_key_path:fastlane/asc_key.json \
+            ipa:build/afkterm.ipa \
+            skip_waiting_for_build_processing:true
