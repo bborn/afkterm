@@ -237,7 +237,10 @@ async function claudeView(t:Terminal,text:string,signal:AbortSignal) {
 export async function preview(sessionId:string,signal:AbortSignal,lines=SCREEN_LINES) {
   const [t,raw]=await Promise.all([facts(sessionId),screen(sessionId,lines)]);
   const text=screenText(raw.slice(-64000));
-  return previewSchema.parse({text,truncated:raw.length>64000,claude:await claudeView(t,text,signal)});
+  // The history can be up to 10 seconds old, from before your last answer. What
+  // Claude is asking now comes from the screen as it is now, which reads in ~1ms.
+  const now=lines?screenText((await screen(sessionId,0)).slice(-64000)):text;
+  return previewSchema.parse({text,truncated:raw.length>64000,claude:await claudeView(t,now,signal)});
 }
 // The first paint of a pane: everything but the terminal's history.
 export const quickPreview=(sessionId:string,signal:AbortSignal)=>preview(sessionId,signal,0);

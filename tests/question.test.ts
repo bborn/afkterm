@@ -81,6 +81,26 @@ test("splits option previews and notes off the options",()=>{
   assert.equal(parse("preview-multi").tabs.length,2);
 });
 
+test("reads the second question after the first is answered",()=>{
+  const rule="─".repeat(120);
+  const q=claudeQuestion([
+    "  Ran 1 shell command","",rule,
+    "←  ☒ Post 11805  ☐ Close 11804  ✔ Submit  →","",
+    "│ Conv 11804 (Robyn, Tourism Golden) ended with her \"Perfect! Thanks!\". Close it?","",
+    "❯ 1. Close it (Recommended)","     Mark the conversation closed.",
+    "  2. Leave open","     Keep it open.",
+    "  3. Type something.",rule,
+    "  4. Chat about this","",
+    "Enter to select · Tab/Arrow keys to navigate · Esc to cancel",
+  ].join("\n"));
+  assert.ok(q);
+  assert.deepEqual(q.tabs,[{label:"Post 11805",answered:true},{label:"Close 11804",answered:false}]);
+  assert.equal(q.submitTab,true);
+  assert.match(q.prompt,/^Conv 11804/);
+  assert.deepEqual(q.options.map(o=>o.label),["Close it (Recommended)","Leave open"]);
+  assert.equal(q.cursor,"option:0");
+});
+
 test("reads the review tab",()=>{
   const q=parse("review");
   assert.deepEqual(q.review?.answers,[{question:"Which color?",answer:"Blue"},{question:"Which toppings?",answer:"Cheese, Olives, \"Pineapple, extra crispy\""}]);
