@@ -22,6 +22,11 @@ Usage:
   afkterm apns <AuthKey_XXXXXXXXXX.p8> --team <team-id> [--key-id <id>] [--topic <bundle-id>]
       Notify the afkterm iPhone app. Make the key in your Apple developer
       account under Keys, with Apple Push Notifications service checked.
+  afkterm pace <command> [args…] | --off
+      Show weekly usage against even pace in the tab list. The command prints
+      JSON like the usage-pace Herdr mod's fetch.py; afkterm runs it at most
+      every 5 minutes while a phone is looking. Without arguments, shows the
+      current command.
   afkterm start [--demo]
       Run the server in the foreground. --demo serves made-up sessions on
       http://127.0.0.1:<port> with no Tailscale needed.
@@ -31,6 +36,8 @@ type Flags={login:string[];port?:number;httpsPort?:number;demo:boolean;reset:boo
 function parse(argv:string[]):{command:string;flags:Flags} {
   const flags:Flags={login:[],demo:false,reset:false,args:[]};
   const [command="help",...rest]=argv;
+  // Everything after `pace` is the command to run, its own options included.
+  if(command==="pace")return {command,flags:{...flags,args:rest}};
   const number=(value:string|undefined,name:string)=>{const n=Number(value);if(!Number.isInteger(n) || n<1 || n>65535)throw new Error(`${name} needs a port number.`);return n;};
   for(let i=0;i<rest.length;i++){
     const arg=rest[i];
@@ -83,7 +90,7 @@ async function main() {
   if(command==="start"){
     const {startServer}=await import("./index");
     const logins=flags.login.length?flags.login:config.allowedLogins;
-    await startServer({port:config.port,fake:flags.demo,terminals:config.backend,auth:flags.demo
+    await startServer({port:config.port,fake:flags.demo,terminals:config.backend,pace:config.pace,auth:flags.demo
       ?{allowedLogins:new Set(logins.map(l=>l.toLowerCase())),allowLocal:true}
       :{allowedLogins:new Set(logins.map(l=>l.toLowerCase())),allowLocal:false,key:config.key,hosts:allowedHosts(config)}});
     return;
@@ -174,6 +181,21 @@ async function main() {
     const saved=saveApns({keyFile,keyId:flags.keyId,teamId:flags.team,topic:flags.topic},APNS_FILE);
     say(`Saved key ${saved.keyId} for ${saved.topic} in ${APNS_FILE}. You can delete the downloaded file.`);
     if(await setup.agentState()==="running"){await setup.restartAgent();say("Restarted afkterm. In the iPhone app, turn on notifications from the bell.");}
+    return;
+  }
+  if(command==="pace"){
+    const [first,...more]=flags.args;
+    if(!first){say(config.pace?`Pace command: ${config.pace.join(" ")}`:"No pace command set. Usage: afkterm pace <command> [args…]");return;}
+    if(first==="--off"){delete config.pace;saveConfig(config);say("Turned off the pace panel.");}
+    else {
+      const {commandRunner,parsePace}=await import("./pace");
+      const argv=[first,...more];
+      say("Running it once to check the output…");
+      const data=parsePace(await commandRunner(argv)());
+      config.pace=argv;saveConfig(config);
+      say(`Saved. It reports ${data.accounts.length+data.agy.length} accounts.`);
+    }
+    if(await setup.agentState()==="running"){await setup.restartAgent();say("Restarted afkterm.");}
     return;
   }
   if(command==="uninstall"){

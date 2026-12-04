@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { PacePanel } from "./pace";
 import { useKeptScroll } from "./kept-scroll";
 import { dropTarget, moved, shiftFor, type Block } from "./tab-order";
 import { agentName, api, errorMessage, useStoredState, type Session, type SessionList as List } from "./api";
@@ -212,6 +213,7 @@ export function SessionList({host,app="iTerm2",moveTabs=false,data,error,refresh
     {(error || actionError || notify.error) && <p className="banner" role="alert">{actionError || error || notify.error}</p>}
     {data?.metadataError && <p className="banner banner-muted">{data.metadataError}</p>}
     <main className="list" aria-label="Tabs" ref={list} data-dragging={drag?"":undefined}>
+      {!q && <PacePanel />}
       {!data && !error && <p className="empty">Connecting to {app}…</p>}
       {data && !data.running && <p className="empty">{app} isn't running on this Mac.</p>}
       {data?.running && !shown && <p className="empty">{q?"No matching tabs.":view.inbox?"Nothing needs you right now.":"No open tabs."}</p>}

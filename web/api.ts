@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import type { PaceData } from "../server/pace";
 import type { Action, Agent, ClaudeSend, FileInfo, Folder, InputOptions, LiveMessage, Preview, SessionList, Upload } from "../server/contract";
 
+export type { PaceAccount, PaceData } from "../server/pace";
 export type { Action, Agent, ChatMessage, FileInfo, FileType, Folder, ClaudeView, InputSkill, Preview, Prompt, Question, QuestionAnswer, Session, SessionList, Upload } from "../server/contract";
 
 // What to call the agent in a tab.
@@ -38,6 +40,7 @@ export const api={
   me:()=>request<{login:string;host:string;app?:string;voice?:boolean;speech?:boolean;moveTabs?:boolean}>("/api/me"),
   sessions:()=>request<SessionList>("/api/sessions"),
   push:()=>request<{key:string;app?:boolean;on?:boolean}>("/api/push"),
+  pace:(refresh=false)=>request<{configured:false}|{configured:true;data:PaceData|null;error:string|null;at:number}>(refresh?"/api/pace?refresh=1":"/api/pace"),
   pushOn:(device:{subscription:{endpoint:string;keys:{p256dh:string;auth:string}}}|{app:{token:string;env:string}},done:boolean)=>request<{id:string}>("/api/push/on",{method:"POST",body:JSON.stringify({...device,done})}),
   pushOff:()=>request<{}>("/api/push/off",{method:"POST"}),
   preview:(id:string)=>request<Preview>(`/api/sessions/${enc(id)}/preview`),

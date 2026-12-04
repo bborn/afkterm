@@ -103,3 +103,19 @@ export const fake={
     return {sessionId:id};
   },
 };
+
+// Made-up weekly usage for the pace panel in demo mode.
+export const fakePace=async()=>{
+  const now=Math.floor(Date.now()/1000), week=7*86400;
+  const account=(name:string,elapsed:number,used:number,extra:object={})=>{
+    const series:[number,number][]=Array.from({length:40},(_,i)=>{const f=elapsed*(i+1)/40;return [f,Math.round(100-used*Math.pow((i+1)/40,1.3))];});
+    const rate=used/(elapsed*7), need=(100-used)/((1-elapsed)*7);
+    const out=rate>need?now+Math.round((100-used)/rate*86400):null;
+    return {name,used,delta:used-elapsed*100,reset:now+Math.round((1-elapsed)*week),runs_out:out,rate,need,series,
+      proj:out?[elapsed+(out-now)/week,0]:[1,Math.max(0,100-used-rate*(1-elapsed)*7)],...extra};
+  };
+  return JSON.stringify({now,accounts:[
+    account("Personal",0.6,88,{five:{used:51,reset:now+3*3600}}),
+    account("Work",0.15,6),
+  ],agy:[account("Gemini",0.26,24,{compact_name:"AGY Gemini"}),{name:"Claude/GPT",idle:true,used:0}]});
+};

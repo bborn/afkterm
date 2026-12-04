@@ -27,6 +27,7 @@ afkterm reads the conversation from Claude Code's own transcript and shows it th
 - **The keys you actually need.** While chatting, a slim bar shows Claude's current mode (tap to cycle, like ⇧tab) and esc. Arrows and ⏎ appear automatically when Claude shows a menu that needs them, and "keys" reveals the rest. The terminal view has the full set: esc, ⇧tab, arrows, ⏎, tab, ^C and ^D. A **Stop** button appears while Claude is working.
 - **Any terminal, too.** For tabs not running Claude, a terminal view shows the screen, with a command box and the same keys.
 - **Fast.** One persistent connection to iTerm, and live updates pushed over a WebSocket the moment the screen or transcript changes.
+- **Weekly usage pace.** `afkterm pace <command>` adds a panel above your tabs showing how much of each account's week is left against an even pace, and when it runs out at the current rate. The command prints JSON in the format of the usage-pace Herdr mod's `fetch.py`; afkterm runs it at most every 5 minutes while you're looking. `afkterm pace --off` removes it.
 - **Installs like an app.** Add it to your home screen and it opens full screen.
 
 | | | |

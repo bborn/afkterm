@@ -15,6 +15,7 @@ import { FileError, fileRules, FileTokens, listFolder, serveFile, statFiles, typ
 import { MAX_AUDIO_BYTES, whisper, type Transcriber } from "./voice";
 import { kokoro, MAX_SPEECH_CHARS, type Speaker } from "./speech";
 import { apnsSender, loadApns } from "./apns";
+import { commandRunner, Pace } from "./pace";
 import { Push, PUSH_FILE, pushOnSchema } from "./push";
 
 export interface Backend {
@@ -68,7 +69,7 @@ const json=async<T>(req:IncomingMessage,schema:z.ZodType<T>)=>{
   return parsed.data;
 };
 
-export function createApp({backend,auth,staticDir,voice=whisper,speaker=kokoro,files:fileAccess=fileRules(),push}:{backend:Backend;auth:AuthConfig;staticDir:string;voice?:Transcriber;speaker?:Speaker;files?:FileRules;push?:Push}) {
+export function createApp({backend,auth,staticDir,voice=whisper,speaker=kokoro,files:fileAccess=fileRules(),push,pace}:{backend:Backend;auth:AuthConfig;staticDir:string;voice?:Transcriber;speaker?:Speaker;files?:FileRules;push?:Push;pace?:Pace}) {
   const live=new LiveSessions((id,signal)=>backend.preview(id,signal),{quick:backend.quickPreview?(id,signal)=>backend.quickPreview!(id,signal):undefined,watchPath:id=>backend.transcriptPath?.(id),onChange:backend.onScreenUpdate?(id,changed)=>backend.onScreenUpdate!(id,changed):undefined});
   const lifecycle=new AbortController();
   const signal=(req:IncomingMessage)=>{
@@ -105,6 +106,11 @@ export function createApp({backend,auth,staticDir,voice=whisper,speaker=kokoro,f
       return send(200,{id:push.on(device,done,phone)});
     }
     if(path==="/api/push/off" && method==="POST"){if(phone)push?.off(phone);return send(200,{});}
+    if(path==="/api/pace" && method==="GET"){
+      if(!pace)return send(200,{configured:false});
+      const refresh=new URL(req.url || "/","http://local").searchParams.has("refresh");
+      return send(200,{configured:true,...await pace.get(refresh)});
+    }
     if(path==="/api/pair-code" && method==="POST")return send(200,{code:pairing.create()});
     if(path==="/api/me" && method==="GET")return send(200,{login,host:backend.hostName?.() ?? hostname().replace(/\.local$/,""),app:backend.appName?.() ?? "iTerm2",voice:voice.available(),speech:speaker.available(),moveTabs:!!backend.canMoveTabs?.()});
     if(path==="/api/sessions" && method==="GET")return send(200,await backend.list(signal(req)));
@@ -243,11 +249,12 @@ function staticRoot() {
   return [join(here,"web"),join(here,"..","dist","web")].find(dir=>existsSync(join(dir,"index.html"))) || join(here,"web");
 }
 
-export async function startServer({port,auth,fake=false,terminals="iterm"}:{port:number;auth:AuthConfig;fake?:boolean;terminals?:"iterm"|"herdr"}) {
+export async function startServer({port,auth,fake=false,terminals="iterm",pace}:{port:number;auth:AuthConfig;fake?:boolean;terminals?:"iterm"|"herdr";pace?:string[]}) {
   if(!fake && !auth.key)throw new Error("No device secret configured. Run `afkterm setup`.");
   if(!auth.allowedLogins.size && !auth.allowLocal)throw new Error("No Tailscale login is allowed. Run `afkterm setup`, or set AFKTERM_ALLOWED_LOGINS.");
   const backend:Backend=fake?(await import("./fake")).fake:terminals==="herdr"?await import("./herdr"):await import("./iterm");
-  const {server}=createApp({backend,auth,staticDir:staticRoot(),push:fake?undefined:newPush()});
+  const paceRunner=fake?(await import("./fake")).fakePace:pace?commandRunner(pace):null;
+  const {server}=createApp({backend,auth,staticDir:staticRoot(),push:fake?undefined:newPush(),pace:paceRunner?new Pace(paceRunner):undefined});
   // Loopback only: other devices reach afkterm solely through Tailscale Serve.
   await new Promise<void>((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",()=>resolve());});
   console.log(`afkterm listening on http://127.0.0.1:${port}${fake?" (demo data)":terminals==="herdr"?" (Herdr)":""}`);

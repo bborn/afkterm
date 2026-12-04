@@ -30,6 +30,7 @@ const schema=z.object({
   key:z.string().optional(),          // device secret, shared with paired phones
   publicHost:z.string().optional(),   // <machine>.<tailnet>.ts.net:<httpsPort>
   backend:z.enum(["iterm","herdr"]).default("iterm"),  // which terminal app to drive
+  pace:z.array(z.string()).min(1).optional(),  // command printing weekly usage pace (`afkterm pace`)
 });
 export type Config=z.infer<typeof schema>;
 
