@@ -64,8 +64,12 @@ export function claudeQuestion(screen:string):Question|undefined {
   let last=lines.length-1;
   while(last>=0 && !lines[last].trim())last--;
   // The key hints close the dialog; on narrow terminals they wrap onto a second line.
+  // Below them can be Claude's bottom rule ("──── Sales ─" in a named session) with
+  // blank lines above it, so look up from the last line that isn't one of those.
+  let end=last;
+  while(end>=0 && (!lines[end].trim() || /^\s*[─━]{8,}(?:\s+\S.*?\s+[─━]+)?\s*$/.test(lines[end])))end--;
   let footer=-1;
-  for(let i=last;i>=0 && last-i<4;i--)if(/Enter to (?:select|confirm)/i.test(lines[i])){footer=i;break;}
+  for(let i=end;i>=0 && end-i<4;i--)if(/Enter to (?:select|confirm)/i.test(lines[i])){footer=i;break;}
   if(footer<0){
     // The review tab has no key hints: it ends with "1. Submit answers / 2. Cancel".
     const tail=lines.slice(Math.max(0,last-30),last+1).join("\n");

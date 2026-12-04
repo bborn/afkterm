@@ -63,6 +63,13 @@ test("reads a single question without tabs",()=>{
   assert.ok(q.other);
 });
 
+test("finds the dialog above blank lines and a named session's bottom rule",()=>{
+  const padded=screen("preview").trimEnd()+"\n".repeat(13)+"─".repeat(60)+" Sales ─\n";
+  const q=claudeQuestion(padded);
+  assert.ok(q);
+  assert.deepEqual(q.options.map(o=>o.label),["Grid","List"]);
+});
+
 test("splits option previews and notes off the options",()=>{
   const q=parse("preview");
   assert.deepEqual(q.options.map(o=>o.label),["Grid","List"]);
