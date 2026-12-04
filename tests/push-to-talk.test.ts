@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CANCEL_PX, HOLD_MS, pressEnd, slideCancels } from "../web/push-to-talk";
+import { startedOver } from "../web/native-speech";
 
 const press={at:1000,x:300,y:600};
 
@@ -27,4 +28,12 @@ test("thumb drift while talking doesn't cancel",()=>{
 test("sliding back before letting go undoes the cancel",()=>{
   assert.equal(slideCancels(press,300-CANCEL_PX,600),true);
   assert.equal(pressEnd(press,press.at+2000,300-10,600),"send");
+});
+
+test("spots recognition starting its transcript over after a pause",()=>{
+  const last="so the plan is to move the pace panel above the tabs";
+  assert.equal(startedOver(last,"and then"),true);
+  assert.equal(startedOver(last,"so the plan"),false);          // a revision of the start
+  assert.equal(startedOver(last,last+" today"),false);           // still growing
+  assert.equal(startedOver("short one","x"),false);              // too short to tell
 });

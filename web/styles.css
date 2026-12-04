@@ -435,3 +435,6 @@ button.tool-summary.file-link { text-align: left; min-height: 20px; color: var(-
 .pace-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .pace-error { margin: 0; color: #ff8a84; font-size: 12px; white-space: normal; }
 .pace-refresh { align-self: flex-start; min-height: 36px; padding: 0 14px; border-radius: 10px; background: var(--surface-2); font-size: 13px; }
+
+/* Words heard so far while recording on the iPhone app. */
+.voice-transcript { max-height: 30vh; overflow-y: auto; margin: 0 0 8px; padding: 10px 14px; border: 1px solid var(--border); background: var(--surface); border-radius: 16px; font-size: 16px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }

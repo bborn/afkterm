@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, errorMessage, type InputSkill, type Upload } from "./api";
 import { CloseIcon, EditIcon, MicIcon, PlusIcon, SendIcon } from "./icons";
 import { useVoice, useVoiceAvailable } from "./voice";
+import { nativeSpeech } from "./native-speech";
 import { pressEnd, slideCancels, type Press } from "./push-to-talk";
 import { AttachmentTile, draggingFiles, kindOf, namedFile } from "./attachments";
 
@@ -117,12 +118,35 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
   // Voice: the mic shows while the box is empty. Hold it to talk and let go to send,
   // like Claude's push-to-talk; tap it to record hands-off, then stop to send or to edit.
   const showMic=mode==="claude" && voiceAvailable && !text && !files.length;
+  // On the iPhone app the words arrive as you talk. They go straight into the message
+  // box, which is saved as a draft, so they're kept whatever happens to the recording.
+  const spokenSoFar=useRef("");
+  useEffect(()=>{
+    if(voice.state==="idle" || !voice.partial)return;
+    spokenSoFar.current=voice.partial;
+    setText(voice.partial);
+  },[voice.partial,voice.state]);
+  function startVoice() {
+    spokenSoFar.current="";
+    return voice.start();
+  }
   async function finishVoice(edit:boolean) {
     setError("");
-    const spoken=await voice.stop();
-    if(!spoken)return;
-    if(edit){setText(t=>t?`${t} ${spoken}`:spoken);input.current?.focus();}
+    const spoken=((await voice.stop()) || spokenSoFar.current).trim();
+    spokenSoFar.current="";
+    // (Whisper on the Mac reports its own problems.)
+    if(!spoken){setText("");if(nativeSpeech() && voice.seconds>0)setError("Didn't catch that. Try again a little closer to the mic.");return;}
+    setText(spoken);
+    if(edit)input.current?.focus();
     else await send(spoken);
+  }
+  // Cancelling clears the box, with Undo for a few seconds in case it was a slip.
+  function cancelVoice() {
+    const spoken=spokenSoFar.current.trim();
+    spokenSoFar.current="";
+    voice.cancel();
+    setText("");
+    if(spoken)setCleared(spoken);
   }
 
   // The press in progress. The talk button stays the same element while held, so
@@ -137,7 +161,7 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
     e.currentTarget.setPointerCapture(e.pointerId);
     setError("");
     // Started here, in the gesture, so getUserMedia and the AudioContext are allowed.
-    press.current={id:e.pointerId,at:Date.now(),x:e.clientX,y:e.clientY,starting:voice.start()};
+    press.current={id:e.pointerId,at:Date.now(),x:e.clientX,y:e.clientY,starting:startVoice()};
     pressed.current=Date.now();
     setHeld(true);setCancelling(false);
   }
@@ -149,7 +173,7 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
     // A system sheet (the first mic prompt) or a lost touch: keep recording with the stop buttons showing.
     const end=lost?"tap":pressEnd(p,Date.now(),e.clientX,e.clientY);
     await p.starting;
-    if(end==="cancel")voice.cancel();
+    if(end==="cancel")cancelVoice();
     else if(end==="send")await finishVoice(false);
   }
 
@@ -173,14 +197,15 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
     {!voiceOn && files.length>0 && <div className="tiles">{files.map(f=><AttachmentTile key={f.id} name={f.name} src={f.preview}
       state={f.error?"error":f.upload?"ready":"uploading"} error={f.error}
       remove={()=>{if(f.preview)URL.revokeObjectURL(f.preview);setFiles(list=>list.filter(a=>a.id!==f.id));}} />)}</div>}
+    {voiceOn && text && <Transcript text={text} />}
     <div className={voiceOn?"composer-row voice-row":"composer-row"}>
       {voiceOn?<>
-        {!held && <button type="button" className="round-button attach" aria-label="Cancel recording" disabled={voice.state==="transcribing"} onClick={voice.cancel}><CloseIcon /></button>}
+        {!held && <button type="button" className="round-button attach" aria-label="Cancel recording" disabled={voice.state==="transcribing"} onClick={cancelVoice}><CloseIcon /></button>}
         <div className="voice-meter" data-state={voice.state} data-cancel={cancelling || undefined} aria-live="polite">
           {voice.state==="transcribing"?<span className="voice-hint">Transcribing…</span>:<>
             <span className="voice-dot" style={{transform:`scale(${1+voice.level*1.2})`}} />
             <span>{seconds}</span>
-            <span className="voice-hint truncate">{cancelling?"Release to cancel":voice.partial?(voice.partial.length>60?`…${voice.partial.slice(-60)}`:voice.partial):!held?"Listening…":"Release to send, slide ← to cancel"}</span>
+            <span className="voice-hint truncate">{cancelling?"Release to cancel":!held?"Listening…":"Release to send, slide ← to cancel"}</span>
           </>}
         </div>
         {!held && <button type="button" className="round-button attach" aria-label="Stop and edit" disabled={voice.state==="transcribing"} onClick={()=>void finishVoice(true)}><EditIcon /></button>}
@@ -226,7 +251,7 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
         onClick={()=>{
           // The click after a press was already handled by the press; keyboard clicks have no press.
           if(pressed.current){pressed.current=0;return;}
-          if(talk){setError("");void voice.start();}
+          if(talk){setError("");void startVoice();}
           else if(voiceOn)void finishVoice(false);
           else void send();
         }}>
@@ -234,4 +259,11 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
       </button>
     </div>
   </div>;
+}
+
+// What you've said so far, while recording, kept scrolled to the newest words.
+function Transcript({text}:{text:string}) {
+  const box=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{const el=box.current;if(el)el.scrollTop=el.scrollHeight;},[text]);
+  return <div ref={box} className="voice-transcript" aria-live="polite">{text}</div>;
 }
