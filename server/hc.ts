@@ -162,3 +162,61 @@ function typeRaw(path:string,terminal:string,cols:number,rows:number,bytes:Buffe
     });
   });
 }
+
+// Watch a terminal draw without typing into it or resizing it (an `observe` attach on
+// a framed connection of our own). `onOutput` runs each time the terminal prints
+// anything, starting with its first paint; `onEnd` runs once when the stream ends:
+// the terminal finished or restarted, or the core went away. Returns a stop function.
+const CREDIT=1;
+export function watchOutput(path:string,terminal:string,onOutput:()=>void,onEnd:(reason:string)=>void):()=>void {
+  const socket=createConnection(path);
+  let buffer=Buffer.alloc(0), hello=false, stream=-1, ended=false;
+  const end=(reason:string)=>{
+    if(ended)return;ended=true;
+    socket.destroy();onEnd(reason);
+  };
+  const request=(id:number,method:string,params:unknown)=>socket.write(frame(0,DATA,Buffer.from(JSON.stringify({jsonrpc:"2.0",id,method,params}))));
+  socket.once("error",error=>end(String(error)));
+  socket.on("close",()=>end("closed"));
+  socket.once("connect",()=>socket.write(JSON.stringify({jsonrpc:"2.0",id:1,method:"hello",params:{generation:1,framed:true}})+"\n"));
+  socket.on("data",chunk=>{
+    buffer=Buffer.concat([buffer,chunk]);
+    if(!hello){
+      const newline=buffer.indexOf(10);
+      if(newline<0)return;
+      let reply;
+      try {reply=JSON.parse(buffer.subarray(0,newline).toString("utf8"));} catch {return end("bad hello");}
+      buffer=buffer.subarray(newline+1);
+      if(reply.error)return end(String(reply.error.message));
+      hello=true;
+      request(2,"terminal.get",{terminal});
+    }
+    while(buffer.length>=HEADER){
+      const channel=buffer.readUInt32LE(0), kind=buffer.readUInt8(4), length=buffer.readUInt32LE(5);
+      if(buffer.length<HEADER+length)return;
+      const payload=buffer.subarray(HEADER,HEADER+length);
+      buffer=buffer.subarray(HEADER+length);
+      if(channel===0){
+        let reply;
+        try {reply=JSON.parse(payload.toString("utf8"));} catch {continue;}
+        if(reply.error)return end(String(reply.error.message));
+        // Its own size, so the attach asks for nothing different.
+        if(reply.id===2)request(3,"terminal.attach",{terminal,cols:Number(reply.result.cols) || 80,rows:Number(reply.result.rows) || 24,observe:true,resize_notifications:true});
+        else if(reply.id===3)stream=Number(reply.result.channel);
+        continue;
+      }
+      if(channel!==stream)continue;
+      if(kind===CLOSE)return end("stream closed");
+      if(kind!==DATA)continue;
+      // Give the core room for as much as we just took, as Herdr's own viewer does.
+      const credit=Buffer.alloc(4);credit.writeUInt32LE(length);
+      socket.write(frame(stream,CREDIT,credit));
+      onOutput();
+    }
+  });
+  return ()=>{
+    if(ended)return;ended=true;
+    if(stream>=0)socket.write(frame(stream,CLOSE,Buffer.alloc(0)));
+    socket.end();setTimeout(()=>socket.destroy(),1000).unref();
+  };
+}

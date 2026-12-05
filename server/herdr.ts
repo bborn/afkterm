@@ -11,7 +11,7 @@ import { claudeTitles } from "./titles";
 import { inputSkills } from "./input-skills";
 import { uploadPath } from "./uploads";
 import { answerQuestion } from "./question";
-import { Hc, HcError } from "./hc";
+import { Hc, HcError, hcSocket, watchOutput } from "./hc";
 import { envVar } from "./config";
 import { inputOptionsSchema, listSchema, previewSchema, type Action, type ClaudeSend, type Agent, type Key, type Session, type SessionList } from "./contract";
 
@@ -249,10 +249,21 @@ export async function preview(sessionId:string,signal:AbortSignal,lines=SCREEN_L
 export const quickPreview=(sessionId:string,signal:AbortSignal)=>preview(sessionId,signal,0);
 export const transcriptPath=(sessionId:string)=>transcripts.get(sessionId);
 
-// herdr-core reports fact changes (title, status, turn); screen output itself
-// isn't pushed, so the live view also keeps polling.
+// A terminal open on a phone is watched two ways: herdr-core's fact changes (title,
+// status, turn), and an observe attach that tells us each time it draws, so the view
+// updates as soon as the screen does. Polling continues underneath as a fallback.
 export function onScreenUpdate(sessionId:string,listener:()=>void) {
-  return hc.onEvent(event=>{if(event.terminal===sessionId)listener();});
+  const unlisten=hc.onEvent(event=>{if(event.terminal===sessionId)listener();});
+  let stopped=false, stop=()=>{}, retry:ReturnType<typeof setTimeout>|undefined, wait=2000;
+  const start=()=>{
+    stop=watchOutput(hcSocket(),sessionId,()=>{wait=2000;listener();},()=>{
+      // Ended: finished, restarted, or the core is away. Try again, less often each time.
+      if(stopped)return;
+      retry=setTimeout(start,wait);wait=Math.min(wait*2,30000);
+    });
+  };
+  start();
+  return ()=>{stopped=true;clearTimeout(retry);stop();unlisten();};
 }
 
 export async function inputOptions(sessionId:string,signal:AbortSignal) {
