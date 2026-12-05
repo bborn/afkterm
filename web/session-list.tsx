@@ -7,7 +7,8 @@ import { Sheet } from "./sheet";
 import { BellIcon, PlusIcon } from "./icons";
 import { useNotifications } from "./notifications";
 
-export const tabLabel=(s:Session)=>(s.tabName || s.name || "Untitled tab").replace(/^[✳✻✶✢·*]\s*/,"");
+import { agentSummary, subtitle, tabLabel } from "./session-text";
+export { agentSummary, subtitle, tabLabel };
 
 // A tab named "🛟 Support" gets that emoji as its icon, as in Herdr's sidebar.
 const EMOJI=/^((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator})*)\s*/u;
@@ -26,14 +27,6 @@ export function ink(color:string) {
   const rgb=color.startsWith("#")?[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255):(color.match(/[01]\.\d+/g)||[]).map(Number);
   const linear=rgb.map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4);
   return linear[0]*.2126+linear[1]*.7152+linear[2]*.0722>.179?"#111111":"#ffffff";
-}
-
-export function subtitle(s:Session,panes:number) {
-  if(s.attention==="blocked" && s.ask)return s.ask;
-  if(panes>1)return `Pane ${s.paneIndex} · ${s.name}`;
-  const cwd=s.cwd.replace(/^\/Users\/[^/]+/,"~");
-  if(s.claude)return cwd;
-  return [s.atPrompt?"At prompt":s.processing?"Running":"",cwd].filter(Boolean).join(" · ");
 }
 
 // Herdr's word for an agent waiting on you, or one that finished while nobody looked.

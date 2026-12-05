@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useKeptScroll } from "./kept-scroll";
 import type { Session } from "./api";
-import { Attention, GroupHeader, ListFilter, TabTitle, isFolded, useListView, visibleSections } from "./session-list";
+import { Attention, GroupHeader, ListFilter, TabTitle, isFolded, subtitle, useListView, visibleSections } from "./session-list";
 
 // The tab list as a drawer over the current session: swipe right to pull it in,
 // tap a tab to switch. `offset` is the drag position in px (null when not dragging).
@@ -34,7 +34,7 @@ export function TabDrawer({sessions,currentId,open,offset,width,select,close}:{
             <GroupHeader view={view} section={section} folded={folded} />
             {!folded && section.sessions.map(s=><button key={s.id} type="button" className="drawer-row" data-current={s.id===currentId} onClick={()=>{if(s.id===currentId)close();else select(s.id);}}>
               <span className="row-title"><TabTitle session={s} /><Attention session={s} /></span>
-              <span className="row-sub">{section.sessions.filter(p=>p.tabIndex===s.tabIndex).length>1?`Pane ${s.paneIndex} · `:""}{s.attention==="blocked" && s.ask?s.ask:s.cwd.replace(/^\/Users\/[^/]+/,"~")}</span>
+              <span className="row-sub">{subtitle(s,section.sessions.filter(p=>p.tabIndex===s.tabIndex).length)}</span>
             </button>)}
           </section>;
         })}

@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { claudeViewFor, liveClaudeState, processStarted } from "./claude-session";
 import { screenText } from "./claude-view";
 import { agentView } from "./agents";
+import { claudeTitles } from "./titles";
 import { inputSkills } from "./input-skills";
 import { uploadPath } from "./uploads";
 import { answerQuestion } from "./question";
@@ -47,6 +48,7 @@ export function attention(t:Pick<Terminal,"status"|"labels"|"turn">):"blocked"|"
   return (t.turn ?? 0)>Number(seen)?"done":null;
 }
 const askOf=(t:Pick<Terminal,"status">)=>attention(t as Terminal)==="blocked"?str(t.status?.msg).replace(/^answer:\s*/i,"").replace(/\s+/g," ").trim().slice(0,300):"";
+const doingOf=(t:Pick<Terminal,"status">)=>t.status?.state==="working"?str(t.status?.msg).replace(/\s+/g," ").trim().slice(0,300):"";
 interface AppTerminal {terminal:string;pane:string;status:string|null;app:string|null;name:string|null}
 interface AppTab {id:string;name:string;active:boolean;terminals:AppTerminal[]}
 interface AppSpace {id:string;name:string;folder:string|null;machine:string|null;active:boolean;tabs:AppTab[]}
@@ -127,7 +129,7 @@ export function sessionsFrom(terminals:Terminal[],spaces:AppSpace[]|null):Sessio
       profile:t.status?.app || t.foreground?.name || "",cwd:t.foreground?.cwd || t.cwd || "",
       processing:t.status?.state==="working" || (!shell && !claude),atPrompt:shell && !claude,claude,
       windowId:1,windowName:"Herdr",
-      attention:attention(t),ask:askOf(t),turn:t.turn ?? null,
+      attention:attention(t),ask:askOf(t),doing:doingOf(t),title:"",turn:t.turn ?? null,
     };
   };
   if(spaces){
@@ -179,7 +181,8 @@ export async function list(signal:AbortSignal):Promise<SessionList> {
   const known=new Set(terminals.map(t=>t.address));
   const missing=(spaces ?? []).flatMap(s=>s.tabs.flatMap(t=>t.terminals.map(e=>e.terminal))).filter(a=>!known.has(a)).slice(0,100);
   if(missing.length)terminals=[...terminals,...(await Promise.all(missing.map(terminal=>hc.call<Terminal>("terminal.get",{terminal},5000).catch(()=>null)))).filter((t):t is Terminal=>!!t)];
-  const sessions=sessionsFrom(terminals,spaces);
+  const titles=claudeTitles(terminals.filter(t=>isClaude(t) && t.state==="live" && t.foreground?.pid && !isRemote(t.address)).map(t=>({address:t.address,pid:t.foreground!.pid})));
+  const sessions=sessionsFrom(terminals,spaces).map(s=>titles.has(s.id)?{...s,title:titles.get(s.id)!}:s);
   const result:SessionList={running:true,truncated:sessions.length>1000,sessions:sessions.slice(0,1000)};
   if(!spaces)result.metadataError="Herdr isn't open, so tabs are named from what herdr-core remembers.";
   return listSchema.parse(result);

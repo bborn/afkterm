@@ -31,7 +31,7 @@ async function listViaApi(signal:AbortSignal):Promise<SessionList> {
   windows.forEach((window,wi)=>(window.tabs || []).forEach((tab,ti)=>tabSessions(tab).forEach((s,si)=>{
     rows.push({tabId:tab.tabId || "",session:{
       id:s.uniqueIdentifier!,windowId:wi+1,windowName:`Window ${wi+1}`,tabIndex:ti+1,paneIndex:si+1,
-      selected:window.selectedTabId===tab.tabId && tab.activeSessionId===s.uniqueIdentifier,attention:null,ask:"",turn:null,
+      selected:window.selectedTabId===tab.tabId && tab.activeSessionId===s.uniqueIdentifier,attention:null,ask:"",doing:"",title:"",turn:null,
       group:tab.tabGroupId?{id:tab.tabGroupId,name:tab.tabGroupName || "",color:groupColor(tab.tabGroupColor || ""),collapsed:!!tab.tabGroupCollapsed}:null,
     }});
   })));

@@ -17,6 +17,10 @@ export const sessionSchema = z.object({
   attention: z.enum(["blocked","done"]).nullable().default(null),
   // What a blocked agent is asking, when it says.
   ask: z.string().max(300).default(""),
+  // What a working agent says it's doing right now, when it says.
+  doing: z.string().max(300).default(""),
+  // Claude's automatic title for the conversation, kept after a rename.
+  title: z.string().max(200).default(""),
   // Herdr's turn counter, for marking it seen; null on iTerm.
   turn: z.number().nullable().default(null),
 });
