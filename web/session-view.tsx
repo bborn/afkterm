@@ -105,11 +105,11 @@ export function SessionView({sessionId,session,sessions,gone,back,open,refreshLi
   // Claude picks an option by its number. Codex and Antigravity menus move with the
   // arrows, so walk there from the highlighted option and press Enter.
   async function choose(p:Prompt,k:string) {
-    if((claude?.agent ?? "claude")==="claude"){key(k as Key);return;}
+    if((claude?.agent ?? "claude")==="claude")return run({kind:"key",key:k as Key});
     const from=p.options.findIndex(o=>o.selected), to=p.options.findIndex(o=>o.key===k);
-    if(from<0 || to<0)return;
-    for(let i=0;i<Math.abs(to-from);i++)if(!await run({kind:"key",key:to>from?"down":"up"}))return;
-    await run({kind:"key",key:"enter"});
+    if(from<0 || to<0)return false;
+    for(let i=0;i<Math.abs(to-from);i++)if(!await run({kind:"key",key:to>from?"down":"up"}))return false;
+    return run({kind:"key",key:"enter"});
   }
 
   const claudeKeysMenu=!!claude && mode==="chat";
@@ -212,7 +212,9 @@ export function SessionView({sessionId,session,sessions,gone,back,open,refreshLi
     </div>
     <TabDrawer sessions={sessions} currentId={sessionId} open={drawerOpen} offset={drawerX} width={drawerWidth}
       select={id=>{setDrawerOpen(false);open(id);}} close={()=>setDrawerOpen(false)} />
-    {handsFree && chat && <HandsFree view={claude} send={text=>sendClaude(text,[])} stop={()=>key("escape")} exit={()=>setHandsFree(false)} />}
+    {handsFree && chat && <HandsFree view={claude} send={text=>sendClaude(text,[])} stop={()=>key("escape")} exit={()=>setHandsFree(false)}
+      answer={(prompt,answer)=>run({kind:"question",prompt,answer})}
+      choose={(p,k)=>{setAnswered(p.text);return choose(p,k);}} />}
     <Sheet open={menu} onClose={()=>setMenu(false)} title={session?tabLabel(session):undefined} actions={menuActions} />
   </div>;
 }

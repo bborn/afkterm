@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { agentName, api, errorMessage, useStoredState, type ClaudeView } from "./api";
-import { command, groupParts, heardNothing, newSpeech, type Speech, type SpeechState } from "./speech-text";
+import { command, groupParts, heardNothing, newSpeech, speechParts, type Speech, type SpeechState } from "./speech-text";
 import { SpeechDetector } from "./speech-detector";
+import { listenNative, nativeSpeech } from "./native-speech";
+import { answerPrompt, answerQuestion, describePrompt, describeQuestion, fullLabel, pendingPlan, plainLabel, promptDetails, questionDetails, questionHint, reviewAnswers, type Reply } from "./voice-answer";
+import type { Prompt, Question, QuestionAnswer } from "./api";
 
 // Hands-free: talk to Claude in one tab and hear its replies. While Claude isn't
-// speaking, the mic listens; a pause ends what you said, Whisper on the Mac writes it
-// down, and it's sent. When Claude's turn ends, its reply is read aloud in parts,
-// with the sentence being read shown large enough to glance at.
+// speaking, the mic listens; a pause ends what you said, and it's sent. In the iPhone
+// app the phone's own recognition writes it down as you talk; in a browser, Whisper
+// on the Mac does. When Claude's turn ends, its reply is read aloud in parts, with
+// the sentence being read shown large enough to glance at. When Claude asks
+// something (a question, a permission, a plan), it's read out with its options and
+// what you say back answers it.
 
 const SETTLE=1500;
 
@@ -61,12 +67,18 @@ function speakOnPhone(text:string,signal:AbortSignal):Promise<void> {
 }
 async function play(data:ArrayBuffer,signal:AbortSignal) {
   if(!audio || signal.aborted)return;
+  // The phone's recognition takes over the audio session while it listens, which
+  // can leave the page's audio paused.
+  await audio.resume().catch(()=>{});
   const buffer=await audio.decodeAudioData(data);
   if(signal.aborted)return;
+  if(audio.state!=="running")throw new Error("audio paused");
   await new Promise<void>(resolve=>{
     const source=audio!.createBufferSource();source.buffer=buffer;source.connect(audio!.destination);
-    const abort=()=>{try{source.stop();}catch{}};
-    source.onended=()=>{signal.removeEventListener("abort",abort);resolve();};
+    const timer=setTimeout(done,buffer.duration*1000+2000);
+    function done(){clearTimeout(timer);signal.removeEventListener("abort",abort);resolve();}
+    function abort(){try{source.stop();}catch{}done();}
+    source.onended=done;
     signal.addEventListener("abort",abort);
     source.start();
   });
@@ -75,11 +87,26 @@ async function play(data:ArrayBuffer,signal:AbortSignal) {
 const sentences=(part:string)=>part.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g)?.map(s=>s.trim()).filter(Boolean) ?? [part];
 
 export type Phase="listening"|"hearing"|"transcribing"|"speaking"|"waiting-on-you"|"error";
-interface Display {phase:Phase;level:number;heard:string;sentence:string;before:string;note:string;error:string}
+// `asking` is what Claude is asking, shown with its `choices` while you answer.
+interface Display {phase:Phase;level:number;heard:string;sentence:string;before:string;note:string;error:string;asking:string;choices:string[]}
+
+// Something on screen waiting for your answer.
+type Decision={kind:"question";q:Question}|{kind:"prompt";p:Prompt}|{kind:"menu"};
+function decisionOf(view:ClaudeView|undefined):Decision|null {
+  if(view?.question)return {kind:"question",q:view.question};
+  if(view?.prompt)return {kind:"prompt",p:view.prompt};
+  return view?.menu?{kind:"menu"}:null;
+}
+// Changes when what's asked changes: a new question, another tab, an answer checked.
+function decisionKey(d:Decision|null) {
+  if(!d)return "";
+  if(d.kind==="question")return `q:${d.q.prompt}:${!!d.q.review}:${d.q.tabs.map(t=>+t.answered).join("")}:${d.q.options.map(o=>+o.checked).join("")}`;
+  return d.kind==="prompt"?`p:${d.p.text}`:"menu";
+}
 
 // The last thing Claude said in its own words, once its turn is over.
 function reply(view:ClaudeView|undefined) {
-  if(!view || view.working || view.prompt || view.question)return null;
+  if(!view || view.working || view.prompt || view.question || view.menu)return null;
   const last=view.messages.findLast(m=>m.role!=="tool");
   return last?.role==="assistant"?last:null;
 }
@@ -103,7 +130,13 @@ class Loop {
   private lock:WakeLockSentinel|null=null;
   private events:string[]=[];
   private flush?:ReturnType<typeof setInterval>;
-  constructor(private hooks:{send:(text:string)=>Promise<void>;stop:()=>void;exit:()=>void;bargeIn:()=>boolean;show:(d:Partial<Display>)=>void}){}
+  private decision="";
+  private changed=new Set<()=>void>();
+  constructor(private hooks:{
+    send:(text:string)=>Promise<void>;stop:()=>void;exit:()=>void;bargeIn:()=>boolean;show:(d:Partial<Display>)=>void;
+    answer:(prompt:string,answer:QuestionAnswer)=>Promise<boolean>;choose:(p:Prompt,key:string)=>Promise<boolean>;
+  }){}
+  private get agent(){return agentName(this.view?.agent);}
 
   // A trail of what happened, sent to the Mac's log: names and sizes, never words.
   private log(event:string) {
@@ -119,6 +152,7 @@ class Loop {
   start(view:ClaudeView|undefined) {
     void api.warmVoice();
     this.view=view;
+    this.decision=decisionKey(decisionOf(view));
     // Only what Claude says from now on is read.
     for(const m of view?.messages ?? [])if(m.role==="assistant")this.heard.finished.add(m.id);
     this.log(`start working=${!!view?.working} messages=${view?.messages.length ?? 0}`);
@@ -154,7 +188,22 @@ class Loop {
       this.signature=signature;clearTimeout(this.settle);
       this.settle=setTimeout(()=>this.collect(),SETTLE);
     }
-    if(!view?.prompt && !view?.question)this.wake?.();
+    // Something new to answer, or answered on the screen: stop listening for the old one.
+    const decision=decisionKey(decisionOf(view));
+    if(decision!==this.decision){
+      this.decision=decision;
+      if(!this.talking)this.listening?.abort();
+      if(!view?.menu)this.wake?.();
+    }
+    for(const f of this.changed)f();
+  }
+  // Waits for the screen to show something else after an answer, up to `ms`.
+  private until(done:()=>boolean,ms=5000) {
+    return new Promise<void>(resolve=>{
+      const check=()=>{if(done() || this.closed){clearTimeout(timer);this.changed.delete(check);resolve();}};
+      const timer=setTimeout(()=>{this.changed.delete(check);resolve();},ms);
+      this.changed.add(check);check();
+    });
   }
   private collect() {
     // The view open when hands-free started can be a moment behind the transcript,
@@ -184,18 +233,21 @@ class Loop {
           const speaking=this.sayItem(next);
           const clip=await this.listen(true);
           await speaking;
-          if(clip)await this.handle(clip);
+          if(clip)await this.handle(await this.transcribe(clip));
           continue;
         }
-        if(this.view?.prompt || this.view?.question){
-          this.hooks.show({phase:"waiting-on-you"});
-          this.log("waiting-on-you");
-          await this.sayOnce(`${agentName(this.view?.agent)} is asking you something. Answer it on the screen.`);
-          if(this.view?.prompt || this.view?.question)await new Promise<void>(resolve=>{this.wake=resolve;});
+        const decision=decisionOf(this.view);
+        if(decision?.kind==="menu"){
+          this.hooks.show({phase:"waiting-on-you",asking:"",choices:[]});
+          this.log("waiting-on-you menu");
+          await this.sayOnce(`${this.agent} is showing a menu that can't be read out. Answer it on the screen.`);
+          if(this.view?.menu && !this.view.prompt && !this.view.question)await new Promise<void>(resolve=>{this.wake=resolve;});
           this.wake=undefined;continue;
         }
-        const clip=await this.listen();
-        if(clip)await this.handle(clip);
+        if(decision)await this.announce(decision);
+        else this.hooks.show({asking:"",choices:[]});
+        const text=await this.hear();
+        if(text!==null)await this.handle(text);
       } catch(e) {
         errorSound();
         this.log(`error ${errorMessage(e).slice(0,80)}`);
@@ -203,6 +255,8 @@ class Loop {
           this.hooks.show({phase:"error",error:"Microphone access was denied. Allow it for this site, then turn hands-free on again."});
           return;
         }
+        // The app's speech recognition or microphone is turned off in Settings.
+        if(/is off for afkterm/.test(errorMessage(e))){this.hooks.show({phase:"error",error:errorMessage(e)});return;}
         this.hooks.show({phase:"error",error:errorMessage(e)});
         await new Promise(r=>setTimeout(r,3000));
       }
@@ -250,7 +304,7 @@ class Loop {
   }
   private asked=new Set<string>();
   private async sayOnce(text:string) {
-    const key=this.view?.prompt?.text ?? this.view?.question?.prompt ?? text;
+    const key=decisionKey(decisionOf(this.view)) || text;
     if(this.asked.has(key))return;
     this.asked.add(key);
     this.hooks.show({sentence:text,before:""});
@@ -259,10 +313,57 @@ class Loop {
     this.speaking=null;
   }
 
-  private async handle(clip:Blob) {
+  private async transcribe(clip:Blob) {
     this.hooks.show({phase:"transcribing",note:""});
     const text=(await api.transcribe(clip)).text.trim();
     this.log(`transcribed chars=${text.length}`);
+    return text;
+  }
+  // The phone's recognition in the app, unless you talk over Claude: that needs the
+  // mic open while it speaks, with echo cancelling, which the browser's recording has.
+  private native() {return nativeSpeech() && !this.hooks.bargeIn();}
+  // One thing you say, as text: null when nothing was said or listening was called off.
+  private async hear():Promise<string|null> {
+    if(!this.native()){
+      const clip=await this.listen();
+      return clip?this.transcribe(clip):null;
+    }
+    this.hooks.show({phase:"listening",level:0});
+    const controller=this.listening=new AbortController();
+    try {
+      const text=await listenNative({
+        signal:controller.signal,
+        onLevel:level=>this.hooks.show({level}),
+        onWords:words=>{
+          if(!this.talking){this.talking=true;this.log("onset");}
+          this.hooks.show({phase:"hearing",heard:words,note:""});
+        },
+      });
+      this.log(`heard chars=${text?.length ?? 0}`);
+      return text;
+    } finally {
+      this.talking=false;
+      if(this.listening===controller)this.listening=null;
+    }
+  }
+
+  // Reads out what's being asked, once per question.
+  private async announce(d:Exclude<Decision,{kind:"menu"}>) {
+    const key=decisionKey(d);
+    if(d.kind==="question")this.hooks.show({asking:d.q.review?"Ready to send your answers":d.q.prompt,choices:d.q.review?reviewAnswers(d.q):d.q.options.map((o,i)=>`${i+1}. ${plainLabel(o.label)}`)});
+    else this.hooks.show({asking:d.p.question || `${this.agent} is asking`,choices:d.p.options.map(o=>`${o.key}. ${plainLabel(fullLabel(o))}`)});
+    if(this.asked.has(key))return;
+    this.asked.add(key);
+    // "Yes" now answers the question, not an earlier offer to read more.
+    this.more=[];
+    this.hooks.show({heard:"",note:""});
+    this.log(`asking ${d.kind}`);
+    const plan=d.kind==="prompt" && !!pendingPlan(this.view?.messages ?? []);
+    await this.speakText(d.kind==="question"?describeQuestion(d.q,this.agent):describePrompt(d.p,this.agent,plan));
+  }
+  private speakText(text:string) {return this.say([text],false);}
+
+  private async handle(text:string) {
     if(!text || heardNothing(text)){
       // Say so, rather than going quietly back to listening.
       this.log(`dropped ${text?"noise":"empty"}`);
@@ -276,16 +377,46 @@ class Loop {
     if(said)this.log(`command ${said}`);
     if(said==="exit"){this.hooks.exit();return;}
     if(said==="stop"){this.more=[];this.hooks.stop();sentSound();return;}
-    if(said==="repeat"){await this.say(this.lastParts);return;}
     if(said==="more"){await this.say(this.more);return;}
     if(said==="no-more"){this.more=[];return;}
+    const decision=decisionOf(this.view);
+    if(decision && decision.kind!=="menu"){await this.decide(decision,text);return;}
+    if(said==="repeat"){await this.say(this.lastParts);return;}
     this.more=[];
     const busy=!!this.view?.working;
     await this.hooks.send(text);
     this.log(`sent busy=${busy}`);
     sentSound();
     // Claude reads it once it's done with what it's on, so say why nothing comes back yet.
-    if(busy)this.hooks.show({note:`Sent. ${agentName(this.view?.agent)} will get to it when it finishes what it's doing.`});
+    if(busy)this.hooks.show({note:`Sent. ${this.agent} will get to it when it finishes what it's doing.`});
+  }
+
+  // Your answer to a question or menu on screen.
+  private async decide(d:Exclude<Decision,{kind:"menu"}>,text:string) {
+    this.more=[];
+    const plan=d.kind==="prompt"?pendingPlan(this.view?.messages ?? []):null;
+    const reply:Reply=d.kind==="question"?answerQuestion(text,d.q):answerPrompt(text,d.p,!!plan);
+    this.log(`answer ${reply.kind}`);
+    if(reply.kind==="repeat"){this.asked.delete(decisionKey(d));return;}
+    if(reply.kind==="details"){await this.speakText(d.kind==="question"?questionDetails(d.q):promptDetails(d.p));return;}
+    if(reply.kind==="plan"){const parts=plan?speechParts(plan):[];if(parts.length)this.lastParts=parts;await this.say(parts);return;}
+    if(reply.kind==="unclear"){missedSound();this.hooks.show({note:reply.hint});await this.speakText(reply.hint);return;}
+    const key=decisionKey(d);
+    let ok=true;
+    if(reply.kind==="answer"){
+      for(const a of reply.answers)if(!(ok=await this.hooks.answer(d.kind==="question"?d.q.prompt:"",a)))break;
+    } else if(d.kind==="prompt")ok=await this.hooks.choose(d.p,reply.key);
+    if(!ok){errorSound();await this.speakText("That didn't go through. Try again, or answer on the screen.");return;}
+    sentSound();
+    this.hooks.show({note:reply.said,asking:"",choices:[]});
+    // Wait for the screen to move on, so the same question isn't read or answered twice.
+    await this.until(()=>decisionKey(decisionOf(this.view))!==key);
+    await this.speakText(reply.said);
+    if(reply.kind==="choose" && reply.then){
+      await this.until(()=>!this.view?.prompt);
+      await this.hooks.send(reply.then);
+      this.log("sent after-choice");
+    }
   }
 
   // One utterance: the mic is on only while listening, so iOS plays Claude's
@@ -344,17 +475,21 @@ class Loop {
   }
 }
 
-export function HandsFree({view,send,stop,exit}:{view:ClaudeView|undefined;send:(text:string)=>Promise<void>;stop:()=>void;exit:()=>void}) {
+export function HandsFree({view,send,stop,exit,answer,choose}:{
+  view:ClaudeView|undefined;send:(text:string)=>Promise<void>;stop:()=>void;exit:()=>void;
+  answer:(prompt:string,answer:QuestionAnswer)=>Promise<boolean>;choose:(p:Prompt,key:string)=>Promise<boolean>;
+}) {
   const name=agentName(view?.agent);
-  const [d,setD]=useState<Display>({phase:"listening",level:0,heard:"",sentence:"",before:"",note:"",error:""});
+  const [d,setD]=useState<Display>({phase:"listening",level:0,heard:"",sentence:"",before:"",note:"",error:"",asking:"",choices:[]});
   const loop=useRef<Loop|null>(null);
   // Off by default: with the mic on, an iPhone without headphones plays speech
   // through the quiet earpiece. Fine in the car or with AirPods.
   const [talkOver,setTalkOver]=useStoredState("hands-free-talk-over",false);
-  const hooks=useRef({send,stop,exit,talkOver});hooks.current={send,stop,exit,talkOver};
+  const hooks=useRef({send,stop,exit,talkOver,answer,choose});hooks.current={send,stop,exit,talkOver,answer,choose};
   useEffect(()=>{
     const l=new Loop({
       send:t=>hooks.current.send(t),stop:()=>hooks.current.stop(),exit:()=>hooks.current.exit(),bargeIn:()=>hooks.current.talkOver,
+      answer:(p,a)=>hooks.current.answer(p,a),choose:(p,k)=>hooks.current.choose(p,k),
       show:p=>setD(d=>({...d,...(p.phase && p.phase!=="error"?{error:""}:{}),...p})),
     });
     loop.current=l;l.start(view);
@@ -364,14 +499,17 @@ export function HandsFree({view,send,stop,exit}:{view:ClaudeView|undefined;send:
   useEffect(()=>{loop.current?.update(view);},[view]);
   const working=!!view?.working;
   const listening=d.phase==="listening" || d.phase==="hearing";
+  const asking=!!d.asking && d.phase!=="error" && d.phase!=="waiting-on-you";
   const label=d.phase==="error"?"Something went wrong"
     :d.phase==="speaking"?name
     :d.phase==="transcribing"?"Got it"
     :d.phase==="waiting-on-you"?`${name} needs you`
+    :asking?`${name} is asking`
     :d.phase==="hearing"?"Listening"
     :working?`${name} is working`:"Listening";
   const hint=d.phase==="speaking"?(talkOver?"Talk to interrupt, or tap to skip":"Tap to skip")
     :d.phase==="waiting-on-you"?"Answer on screen, then hands-free carries on"
+    :asking?`${view?.question?questionHint(view.question):view?.prompt?.options.some(o=>/^no\b/i.test(o.label))?"Say yes, no, or a number.":"Say a number."} “Repeat” reads it again.`
     :working?"Say “stop” to interrupt":"Pause when you're done";
   // The big text: what Claude is saying, else what you just said, else a note.
   const big=d.phase==="error"?d.error
@@ -388,7 +526,11 @@ export function HandsFree({view,send,stop,exit}:{view:ClaudeView|undefined;send:
     <div className="handsfree-words">
       {d.phase==="speaking" && d.before && <p className="handsfree-before">{d.before}</p>}
       {big && <p className="handsfree-big" data-who={d.phase==="speaking" || d.phase==="waiting-on-you"?"claude":d.note?"note":"you"}>{big}</p>}
-      {!big && listening && <p className="handsfree-big handsfree-quiet">Talk to {name}</p>}
+      {!big && listening && !asking && <p className="handsfree-big handsfree-quiet">Talk to {name}</p>}
+      {asking && <div className="handsfree-asking">
+        {!big && <p className="handsfree-question">{d.asking}</p>}
+        <ol className="handsfree-choices">{d.choices.map((c,i)=><li key={i}>{c}</li>)}</ol>
+      </div>}
     </div>
     <div className="handsfree-bottom">
       <div className="handsfree-meter"><span style={{transform:`scaleX(${listening?Math.max(.02,d.level):0})`}} /></div>

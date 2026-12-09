@@ -29,6 +29,73 @@ const MAX_EMPTY_RESTARTS=3;
 // How long stop() waits for the last words before going with what it has.
 const STOP_WAIT_MS=4000;
 
+// While hands-free listens with the phone's recognition, the composer's voice button
+// leaves the bridge's events alone.
+let handsFreeListening=false;
+
+// One utterance for hands-free: listens until you pause, and resolves to what you
+// said, or null when nothing was said for `idleMs` or it was called off.
+export function listenNative({signal,pauseMs=1300,idleMs=30000,maxMs=60000,onWords,onLevel}:{
+  signal:AbortSignal;pauseMs?:number;idleMs?:number;maxMs?:number;onWords:(text:string)=>void;onLevel:(level:number)=>void;
+}):Promise<string|null> {
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted)return resolve(null);
+    handsFreeListening=true;
+    let earlier="", current="", stopping=false, emptyRestarts=0;
+    let pause:ReturnType<typeof setTimeout>|undefined, giveUp:ReturnType<typeof setTimeout>|undefined;
+    const heard=()=>join(earlier,current);
+    const idle=setTimeout(()=>{if(!heard())end(null,"cancel");},idleMs);
+    const max=setTimeout(()=>finishUp(),maxMs);
+    function end(result:string|null|Error,post?:"cancel") {
+      clearTimeout(idle);clearTimeout(max);clearTimeout(pause);clearTimeout(giveUp);
+      window.removeEventListener("afkterm-speech",on);
+      signal.removeEventListener("abort",abort);
+      if(post)handler()?.postMessage({action:post});
+      handsFreeListening=false;
+      if(result instanceof Error)reject(result);else resolve(result);
+    }
+    function abort(){end(null,"cancel");}
+    // You paused: ask for the last words, and go with what's heard if they don't come.
+    function finishUp() {
+      if(stopping)return;
+      stopping=true;
+      handler()?.postMessage({action:"stop"});
+      giveUp=setTimeout(()=>end(heard() || null,"cancel"),3000);
+    }
+    function on(e:globalThis.Event) {
+      const d=(e as CustomEvent<Event>).detail;
+      if(d.type==="level")onLevel(d.level);
+      else if(d.type==="partial"){
+        if(stopping)return;
+        if(startedOver(current,d.text))earlier=join(earlier,current);
+        const before=heard();
+        current=d.text;
+        if(heard()!==before){
+          onWords(heard());
+          clearTimeout(pause);
+          if(heard())pause=setTimeout(finishUp,pauseMs);
+        }
+      }
+      else if(d.type==="final"){
+        if(d.text.trim())current=d.text;
+        if(heard())end(heard());
+        else if(stopping)end(null);
+        // Recognition stopped by itself before you said anything: listen again.
+        else if(++emptyRestarts<=MAX_EMPTY_RESTARTS)handler()?.postMessage({action:"start"});
+        else end(null);
+      }
+      else if(d.type==="error"){
+        if(heard())end(heard(),"cancel");
+        else if(/^Listening stopped/.test(d.message) && ++emptyRestarts<=MAX_EMPTY_RESTARTS)handler()?.postMessage({action:"start"});
+        else end(new Error(d.message),"cancel");
+      }
+    }
+    window.addEventListener("afkterm-speech",on);
+    signal.addEventListener("abort",abort);
+    handler()?.postMessage({action:"start"});
+  });
+}
+
 export function useNativeVoice(onError:(message:string)=>void) {
   const [state,setState]=useState<VoiceState>("idle");
   const [level,setLevel]=useState(0);
@@ -70,6 +137,7 @@ export function useNativeVoice(onError:(message:string)=>void) {
 
   useEffect(()=>{
     const on=(e:globalThis.Event)=>{
+      if(handsFreeListening)return;
       const d=(e as CustomEvent<Event>).detail;
       if(d.type==="started"){if(phase.current==="idle")post({action:"cancel"});}
       else if(d.type==="level")setLevel(d.level);
