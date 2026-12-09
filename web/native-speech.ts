@@ -29,6 +29,10 @@ const MAX_EMPTY_RESTARTS=3;
 // How long stop() waits for the last words before going with what it has.
 const STOP_WAIT_MS=4000;
 
+// Hands-free's holding notes, played by the app: the page's own audio is silent
+// while the phone's recognition has the mic. An older app ignores this.
+export const nativeHold=(on:boolean)=>handler()?.postMessage({action:"hold",on});
+
 // While hands-free listens with the phone's recognition, the composer's voice button
 // leaves the bridge's events alone.
 let handsFreeListening=false;

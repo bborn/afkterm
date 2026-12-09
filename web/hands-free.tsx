@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { agentName, api, errorMessage, useStoredState, type ClaudeView } from "./api";
 import { activity, command, groupParts, heardNothing, newSpeech, speechParts, type Speech, type SpeechState } from "./speech-text";
 import { SpeechDetector } from "./speech-detector";
-import { listenNative, nativeSpeech } from "./native-speech";
+import { listenNative, nativeHold, nativeSpeech } from "./native-speech";
 import { answerPrompt, answerQuestion, describePrompt, describeQuestion, fullLabel, pendingPlan, plainLabel, promptDetails, questionDetails, questionHint, reviewAnswers, type Reply } from "./voice-answer";
 import type { Prompt, Question, QuestionAnswer } from "./api";
 
@@ -47,9 +47,13 @@ const HOLD_NOTES=[523.25,587.33,659.25,783.99,880,1046.5];
 class Hold {
   private timer?:ReturnType<typeof setTimeout>;
   private note=2;
-  get playing(){return !!this.timer;}
+  get playing(){return !!this.timer || this.native;}
+  // In the app, the app plays them.
+  private native=false;
   start() {
-    if(this.timer || !audio)return;
+    if(this.timer || this.native)return;
+    if(nativeSpeech()){this.native=true;nativeHold(true);return;}
+    if(!audio)return;
     void audio.resume().catch(()=>{});
     const play=()=>{
       if(!audio)return;
@@ -66,7 +70,10 @@ class Hold {
     };
     play();
   }
-  stop(){clearTimeout(this.timer);this.timer=undefined;}
+  stop(){
+    clearTimeout(this.timer);this.timer=undefined;
+    if(this.native){this.native=false;nativeHold(false);}
+  }
 }
 // You said stop: a clear falling pair, unlike any other sound here.
 const stopSound=()=>beep([784,392],110);
