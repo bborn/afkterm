@@ -212,7 +212,7 @@ export function SessionView({sessionId,session,sessions,gone,back,open,refreshLi
     </div>
     <TabDrawer sessions={sessions} currentId={sessionId} open={drawerOpen} offset={drawerX} width={drawerWidth}
       select={id=>{setDrawerOpen(false);open(id);}} close={()=>setDrawerOpen(false)} />
-    {handsFree && chat && <HandsFree view={claude} send={text=>sendClaude(text,[])} stop={()=>key("escape")} exit={()=>setHandsFree(false)}
+    {handsFree && chat && <HandsFree view={claude} send={(text,now)=>sendClaude(text,[],now)} stop={()=>key("escape")} exit={()=>setHandsFree(false)}
       answer={(prompt,answer)=>run({kind:"question",prompt,answer})}
       choose={(p,k)=>{setAnswered(p.text);return choose(p,k);}} />}
     <Sheet open={menu} onClose={()=>setMenu(false)} title={session?tabLabel(session):undefined} actions={menuActions} />

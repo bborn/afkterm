@@ -178,7 +178,7 @@ class Loop {
   private lastStatus=0;
   private doing="";
   constructor(private hooks:{
-    send:(text:string)=>Promise<void>;stop:()=>void;exit:()=>void;bargeIn:()=>boolean;show:(d:Partial<Display>)=>void;
+    send:(text:string,now?:boolean)=>Promise<void>;stop:()=>void;exit:()=>void;bargeIn:()=>boolean;show:(d:Partial<Display>)=>void;
     answer:(prompt:string,answer:QuestionAnswer)=>Promise<boolean>;choose:(p:Prompt,key:string)=>Promise<boolean>;
   }){}
   private get agent(){return agentName(this.view?.agent);}
@@ -451,11 +451,14 @@ class Loop {
     if(said==="repeat"){await this.say(this.lastParts);return;}
     this.more=[];
     const busy=!!this.view?.working;
-    await this.hooks.send(text);
-    this.log(`sent busy=${busy}`);
+    // While Claude works, what you say steers it right away (Claude Code's "send now").
+    // A single word could be a stray one from the room, so that waits its turn.
+    const now=busy && text.trim().split(/\s+/).length>=2;
+    await this.hooks.send(text,now);
+    this.log(`sent busy=${busy} now=${now}`);
     sentSound();
-    // Claude reads it once it's done with what it's on, so say why nothing comes back yet.
-    if(busy)this.hooks.show({note:`Sent. ${this.agent} will get to it when it finishes what it's doing.`});
+    if(now)this.hooks.show({note:`Sent now. ${this.agent} will take it right away.`});
+    else if(busy)this.hooks.show({note:`Sent. ${this.agent} will get to it when it finishes what it's doing.`});
   }
 
   // "Stop": everything here goes quiet, Claude gets Escape, and you hear whether it took.
@@ -566,7 +569,7 @@ class Loop {
 }
 
 export function HandsFree({view,send,stop,exit,answer,choose}:{
-  view:ClaudeView|undefined;send:(text:string)=>Promise<void>;stop:()=>void;exit:()=>void;
+  view:ClaudeView|undefined;send:(text:string,now?:boolean)=>Promise<void>;stop:()=>void;exit:()=>void;
   answer:(prompt:string,answer:QuestionAnswer)=>Promise<boolean>;choose:(p:Prompt,key:string)=>Promise<boolean>;
 }) {
   const name=agentName(view?.agent);
@@ -578,7 +581,7 @@ export function HandsFree({view,send,stop,exit,answer,choose}:{
   const hooks=useRef({send,stop,exit,talkOver,answer,choose});hooks.current={send,stop,exit,talkOver,answer,choose};
   useEffect(()=>{
     const l=new Loop({
-      send:t=>hooks.current.send(t),stop:()=>hooks.current.stop(),exit:()=>hooks.current.exit(),bargeIn:()=>hooks.current.talkOver,
+      send:(t,now)=>hooks.current.send(t,now),stop:()=>hooks.current.stop(),exit:()=>hooks.current.exit(),bargeIn:()=>hooks.current.talkOver,
       answer:(p,a)=>hooks.current.answer(p,a),choose:(p,k)=>hooks.current.choose(p,k),
       show:p=>setD(d=>({...d,...(p.phase && p.phase!=="error"?{error:""}:{}),...p})),
     });
