@@ -42,8 +42,15 @@ function beep(freqs:number[],ms=90) {
 const sentSound=()=>beep([660,880]), missedSound=()=>beep([440,330],120), errorSound=()=>beep([300,220],160);
 // Holding music while Claude works: soft, slow notes from a pentatonic scale, quiet
 // enough to sit under a car's road noise, so the silence isn't a mystery.
+// The app plays these too, so changing them here changes the phone without a new app.
+// url: a sound file to loop instead of notes. gain: 0 to 1 (the app's recognition
+// mode plays quietly, so the phone needs more than a browser). every: seconds per
+// note. attack: seconds to full volume. decay: how fast a note fades. walk: wander
+// up and down the notes, or play them in order.
 // An octave up from middle C: a phone's speaker barely plays anything lower.
-const HOLD_NOTES=[523.25,587.33,659.25,783.99,880,1046.5];
+type HoldSound={url?:string,notes:number[],every:number,gain:number,attack:number,decay:number,wave:OscillatorType,walk:boolean};
+const HOLD_SOUND:HoldSound={notes:[523.25,587.33,659.25,783.99,880,1046.5],every:1.1,gain:.3,attack:.06,decay:3,wave:"triangle",walk:true};
+const BROWSER_GAIN=.09;
 class Hold {
   private timer?:ReturnType<typeof setTimeout>;
   private note=2;
@@ -52,21 +59,22 @@ class Hold {
   private native=false;
   start() {
     if(this.timer || this.native)return;
-    if(nativeSpeech()){this.native=true;nativeHold(true);return;}
+    if(nativeSpeech()){this.native=true;nativeHold(true,{...HOLD_SOUND,url:HOLD_SOUND.url&&new URL(HOLD_SOUND.url,location.href).href});return;}
     if(!audio)return;
     void audio.resume().catch(()=>{});
     const play=()=>{
       if(!audio)return;
       void audio.resume().catch(()=>{});
       // A small random walk, so it never sounds like a loop.
-      this.note=Math.max(0,Math.min(HOLD_NOTES.length-1,this.note+[-2,-1,1,2][Math.floor(Math.random()*4)]));
+      const h=HOLD_SOUND, n=h.notes.length;
+      this.note=h.walk?Math.max(0,Math.min(n-1,this.note+[-2,-1,1,2][Math.floor(Math.random()*4)])):(this.note+1)%n;
       const at=audio.currentTime, osc=audio.createOscillator(), gain=audio.createGain();
-      osc.type="triangle";osc.frequency.value=HOLD_NOTES[this.note];
+      osc.type=h.wave;osc.frequency.value=h.notes[this.note];
       gain.gain.setValueAtTime(.0001,at);
-      gain.gain.exponentialRampToValueAtTime(.09,at+.06);
-      gain.gain.exponentialRampToValueAtTime(.0001,at+1.8);
-      osc.connect(gain).connect(audio.destination);osc.start(at);osc.stop(at+1.9);
-      this.timer=setTimeout(play,1100);
+      gain.gain.exponentialRampToValueAtTime(BROWSER_GAIN,at+h.attack);
+      gain.gain.exponentialRampToValueAtTime(.0001,at+h.attack+6/Math.max(h.decay,.1));
+      osc.connect(gain).connect(audio.destination);osc.start(at);osc.stop(at+h.attack+6/Math.max(h.decay,.1)+.1);
+      this.timer=setTimeout(play,h.every*1000);
     };
     play();
   }
