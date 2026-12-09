@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SpeechDetector, VoiceGate } from "../web/speech-detector";
+import { SpeechDetector } from "../web/speech-detector";
 
 // Feeds loudness at 60 frames a second and returns when each event first happened.
 // Talking at about this loudness: it rises and falls with the syllables, about five a second.
@@ -70,19 +70,4 @@ test("road noise that wobbles a little from frame to frame still counts as stead
   const seen=run(d,[[600,.002],[1500,voice(.2)],[5000,road]]);
   const pause=seen.get("pause");
   assert.ok(pause!==undefined && pause<600+1500+2500,`pause at ${pause}`);
-});
-
-test("a voice over the holding music, before any words",()=>{
-  const gate=new VoiceGate();
-  let t=0;
-  // The music alone, picked up by the mic.
-  for(let i=0;i<60;i++)gate.push(.08+(i%3)*.01,t+=66);
-  assert.equal(gate.voice(t),false);
-  // One click isn't a voice.
-  gate.push(.6,t+=66);gate.push(.08,t+=66);
-  assert.equal(gate.voice(t),false);
-  // Talking is.
-  for(let i=0;i<4;i++)gate.push(.5,t+=66);
-  assert.equal(gate.voice(t),true);
-  assert.equal(gate.voice(t+2500),false);
 });

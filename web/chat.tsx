@@ -6,6 +6,7 @@ import { Folded, FoldButton } from "./question";
 import { FileLinks, fileLinkComponents, rehypeFileLinks, useFileLinks } from "./file-viewer";
 import { pathsIn } from "./file-paths";
 import { AttachmentTile, kindOf, splitAttachments } from "./attachments";
+import { withoutHandsFreeNote } from "./speech-text";
 
 const short=(s:string,n=80)=>s.length>n?s.slice(0,n-1)+"…":s;
 const base=(p:string)=>p.split("/").filter(Boolean).at(-1) || p;
@@ -78,7 +79,7 @@ const Assistant=memo(function Assistant({text}:{text:string}) {
 // Your message, with what you attached as tiles under it instead of file paths.
 const UserMessage=memo(function UserMessage({text,pending}:{text:string;pending?:boolean}) {
   const links=useFileLinks();
-  const {text:words,files}=splitAttachments(text);
+  const {text:words,files}=splitAttachments(withoutHandsFreeNote(text));
   return <div className="user" data-pending={pending || undefined}>
     {words && <div className="bubble">{words}</div>}
     {files.length>0 && <div className="tiles tiles-sent">{files.map((f,i)=>{

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { agentName, api, errorMessage, useStoredState, type ClaudeView } from "./api";
-import { activity, command, groupParts, heardNothing, newSpeech, speechParts, type Speech, type SpeechState } from "./speech-text";
-import { SpeechDetector, VoiceGate } from "./speech-detector";
-import { listenNative, nativeHold, nativeSpeech } from "./native-speech";
+import { activity, command, groupParts, heardNothing, newSpeech, speechParts, type Speech, type SpeechState, withHandsFreeNote } from "./speech-text";
+import { SpeechDetector } from "./speech-detector";
+import { listenNative, nativeSpeech } from "./native-speech";
 import { answerPrompt, answerQuestion, describePrompt, describeQuestion, fullLabel, pendingPlan, plainLabel, promptDetails, questionDetails, questionHint, reviewAnswers, type Reply } from "./voice-answer";
 import type { Prompt, Question, QuestionAnswer } from "./api";
 
@@ -40,49 +40,6 @@ function beep(freqs:number[],ms=90) {
   }
 }
 const sentSound=()=>beep([660,880]), missedSound=()=>beep([440,330],120), errorSound=()=>beep([300,220],160);
-// Holding music while Claude works: soft, slow notes from a pentatonic scale, quiet
-// enough to sit under a car's road noise, so the silence isn't a mystery.
-// The app plays these too, so changing them here changes the phone without a new app.
-// url: a sound file to loop instead of notes. gain: 0 to 1 (the app's recognition
-// mode plays quietly, so the phone needs more than a browser). every: seconds per
-// note. attack: seconds to full volume. decay: how fast a note fades. walk: wander
-// up and down the notes, or play them in order.
-// An octave up from middle C: a phone's speaker barely plays anything lower.
-type HoldSound={url?:string,notes:number[],every:number,gain:number,attack:number,decay:number,wave:OscillatorType,walk:boolean};
-const HOLD_SOUND:HoldSound={notes:[523.25,587.33,659.25,783.99,880,1046.5],every:1.1,gain:.3,attack:.06,decay:3,wave:"triangle",walk:true};
-const BROWSER_GAIN=.09;
-class Hold {
-  private timer?:ReturnType<typeof setTimeout>;
-  private note=2;
-  get playing(){return !!this.timer || this.native;}
-  // In the app, the app plays them.
-  private native=false;
-  start() {
-    if(this.timer || this.native)return;
-    if(nativeSpeech()){this.native=true;nativeHold(true,{...HOLD_SOUND,url:HOLD_SOUND.url&&new URL(HOLD_SOUND.url,location.href).href});return;}
-    if(!audio)return;
-    void audio.resume().catch(()=>{});
-    const play=()=>{
-      if(!audio)return;
-      void audio.resume().catch(()=>{});
-      // A small random walk, so it never sounds like a loop.
-      const h=HOLD_SOUND, n=h.notes.length;
-      this.note=h.walk?Math.max(0,Math.min(n-1,this.note+[-2,-1,1,2][Math.floor(Math.random()*4)])):(this.note+1)%n;
-      const at=audio.currentTime, osc=audio.createOscillator(), gain=audio.createGain();
-      osc.type=h.wave;osc.frequency.value=h.notes[this.note];
-      gain.gain.setValueAtTime(.0001,at);
-      gain.gain.exponentialRampToValueAtTime(BROWSER_GAIN,at+h.attack);
-      gain.gain.exponentialRampToValueAtTime(.0001,at+h.attack+6/Math.max(h.decay,.1));
-      osc.connect(gain).connect(audio.destination);osc.start(at);osc.stop(at+h.attack+6/Math.max(h.decay,.1)+.1);
-      this.timer=setTimeout(play,h.every*1000);
-    };
-    play();
-  }
-  stop(){
-    clearTimeout(this.timer);this.timer=undefined;
-    if(this.native){this.native=false;nativeHold(false);}
-  }
-}
 // You said stop: a clear falling pair, unlike any other sound here.
 const stopSound=()=>beep([784,392],110);
 // While Claude works: a spoken word on what it's doing after this long with
@@ -181,11 +138,9 @@ class Loop {
   private decision="";
   private changed=new Set<()=>void>();
   private ticker?:ReturnType<typeof setInterval>;
-  private hold=new Hold();
   private quietSince=Date.now();
   private lastStatus=0;
   private doing="";
-  private gate=new VoiceGate();
   constructor(private hooks:{
     send:(text:string,now?:boolean)=>Promise<void>;stop:()=>void;exit:()=>void;bargeIn:()=>boolean;show:(d:Partial<Display>)=>void;
     answer:(prompt:string,answer:QuestionAnswer)=>Promise<boolean>;choose:(p:Prompt,key:string)=>Promise<boolean>;
@@ -220,7 +175,7 @@ class Loop {
   }
   close() {
     this.log("exit");this.send();
-    this.closed=true;clearTimeout(this.settle);clearInterval(this.flush);clearInterval(this.ticker);this.hold.stop();
+    this.closed=true;clearTimeout(this.settle);clearInterval(this.flush);clearInterval(this.ticker);
     this.listening?.abort();this.speaking?.abort();
     document.removeEventListener("visibilitychange",this.visible);
     void this.lock?.release().catch(()=>{});
@@ -275,20 +230,14 @@ class Loop {
     // Interrupt listening, unless you're in the middle of saying something.
     if(!this.talking)this.listening?.abort();
   }
-  // While Claude works and nobody's talking: tick now and then, show what it's doing,
+  // While Claude works and nobody's talking: show what it's doing,
   // and after a long quiet stretch say it out loud.
   private whileWorking() {
     const view=this.view, now=Date.now();
     const working=!!view?.working && !view.prompt && !view.question;
     const doing=working?activity(view?.messages ?? []):"";
     if(doing!==this.doing){this.doing=doing;this.hooks.show({doing});}
-    // A voice coming in silences the music at once, before any words are recognised.
-    if(!working || this.speaking || this.talking || this.gate.voice(now)){
-      if(this.hold.playing)this.log(`hold stop audio=${audio?.state ?? "none"}`);
-      this.quietSince=now;this.hold.stop();return;
-    }
-    if(!this.hold.playing)this.log(`hold start audio=${audio?.state ?? "none"} native=${this.native()}`);
-    this.hold.start();
+    if(!working || this.speaking || this.talking){this.quietSince=now;return;}
     const quiet=now-this.quietSince;
     if(quiet>=FIRST_STATUS_MS && now-this.lastStatus>=STATUS_EVERY_MS && !this.queue.length){
       this.lastStatus=now;
@@ -410,11 +359,7 @@ class Loop {
     try {
       const text=await listenNative({
         signal:controller.signal,
-        onLevel:level=>{
-          this.gate.push(level,Date.now());
-          if(this.hold.playing && this.gate.voice(Date.now())){this.log("hold stop voice");this.hold.stop();}
-          this.hooks.show({level});
-        },
+        onLevel:level=>this.hooks.show({level}),
         onWords:words=>{
           if(!this.talking){this.talking=true;this.log("onset");}
           this.hooks.show({phase:"hearing",heard:words,note:""});
@@ -468,7 +413,7 @@ class Loop {
     // While Claude works, what you say steers it right away (Claude Code's "send now").
     // A single word could be a stray one from the room, so that waits its turn.
     const now=busy && text.trim().split(/\s+/).length>=2;
-    await this.hooks.send(text,now);
+    await this.hooks.send(withHandsFreeNote(text),now);
     this.log(`sent busy=${busy} now=${now}`);
     sentSound();
     if(now)this.hooks.show({note:`Sent now. ${this.agent} will take it right away.`});
@@ -477,7 +422,6 @@ class Loop {
 
   // "Stop": everything here goes quiet, Claude gets Escape, and you hear whether it took.
   private async stopClaude() {
-    this.hold.stop();
     this.queue=[];this.more=[];this.speaking?.abort();
     stopSound();
     const busy=!!this.view?.working;
@@ -521,7 +465,7 @@ class Loop {
     await this.speakText(reply.said);
     if(reply.kind==="choose" && reply.then){
       await this.until(()=>!this.view?.prompt);
-      await this.hooks.send(reply.then);
+      await this.hooks.send(withHandsFreeNote(reply.then));
       this.log("sent after-choice");
     }
   }

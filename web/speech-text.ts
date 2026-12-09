@@ -118,10 +118,12 @@ export function activity(messages:{role:string;name?:string;text:string;status?:
   const lower=(s:string)=>s.charAt(0).toLowerCase()+s.slice(1);
   switch(last.name){
     case "Bash": {
-      const what=str("description");
-      if(what)return `Running ${lower(what).replace(/^run(?:ning)? /,"")}`.replace(/\.$/,"");
-      const cmd=str("command").split(/\s+/).slice(0,2).join(" ");
-      return cmd?`Running ${cmd}`:"Running a command";
+      const what=speakable(str("description")).replace(/\.$/,"");
+      if(what)return `Running ${lower(what).replace(/^run(?:ning)? /,"")}`;
+      // The command itself, at most its program's name: arguments are paths and flags.
+      const program=str("command").split(/\s+/)[0]?.split("/").pop() ?? "";
+      if(program==="cd")return "Changing folders";
+      return /^[a-z][\w-]{1,15}$/.test(program)?`Running ${program}`:"Running a command";
     }
     case "Read": return file?`Reading ${file}`:"Reading a file";
     case "Edit": case "MultiEdit": return file?`Editing ${file}`:"Editing a file";
@@ -134,3 +136,9 @@ export function activity(messages:{role:string;name?:string;text:string;status?:
     default: return last.name && last.name!=="Output"?`Using ${last.name.replace(/^mcp__\w+__/,"").replace(/[_-]+/g," ")}`:"";
   }
 }
+
+// Added to what you say in hands-free, so the agent writes for listening. The chat
+// leaves it off when showing your message.
+export const HANDS_FREE_NOTE="(Hands-free: I'm listening, not reading. Reply in a few short sentences that read well aloud. Leave out file paths, code, commands and tables unless I ask for them.)";
+export const withHandsFreeNote=(text:string)=>`${text}\n\n${HANDS_FREE_NOTE}`;
+export const withoutHandsFreeNote=(text:string)=>text.endsWith(HANDS_FREE_NOTE)?text.slice(0,-HANDS_FREE_NOTE.length).trimEnd():text;

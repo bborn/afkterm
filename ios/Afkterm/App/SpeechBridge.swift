@@ -10,11 +10,6 @@ import WebKit
 //   {type: "partial", text}         the words so far
 //   {type: "final", text}           after stop; "" if nothing was heard
 //   {type: "error", message}        listening ended with a problem
-// {action: "hold", on, sound?} plays hands-free's holding notes while the agent works.
-// The page can't play them itself: its audio is silent while recognition has the mic.
-// sound sets how they sound, so the page can change it without a new app:
-//   {url}                                   a sound file, looped
-//   {notes, every, gain, attack, decay, wave, walk}   notes made here (see HoldSound)
 // Everything here runs on the main thread; audio and recognition callbacks hop back to it.
 final class SpeechBridge {
     weak var webView: WKWebView?
@@ -27,7 +22,6 @@ final class SpeechBridge {
     private var lastLevel = Date.distantPast
     // Each start gets a new number, so callbacks from an older recording are ignored.
     private var session = 0
-    private let hold = HoldTone()
 
     func receive(_ body: Any) {
         guard let body = body as? [String: Any], let action = body["action"] as? String else { return }
@@ -35,7 +29,6 @@ final class SpeechBridge {
         case "start": start(locale: body["locale"] as? String)
         case "stop": stop()
         case "cancel": cancel()
-        case "hold": setHold(body["on"] as? Bool ?? false, sound: body["sound"] as? [String: Any])
         default: break
         }
     }
@@ -101,27 +94,13 @@ final class SpeechBridge {
         send(["type": "started"])
     }
 
-    // Changing the category while the holding notes play would stop them, so only when it differs.
+    // Only changes the category when it differs: setting it again interrupts audio already playing.
     private func activateSession() throws {
         let audio = AVAudioSession.sharedInstance()
         if audio.category != .playAndRecord || audio.mode != .measurement {
             try audio.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
         }
         try audio.setActive(true, options: .notifyOthersOnDeactivation)
-    }
-
-    private func setHold(_ on: Bool, sound: [String: Any]?) {
-        if on {
-            do {
-                try activateSession()
-                try hold.start(HoldSound(sound ?? [:]))
-            } catch {
-                hold.stop()
-            }
-        } else {
-            hold.stop()
-            if request == nil { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
-        }
     }
 
     private func heard(_ level: Float, id: Int) {
@@ -182,7 +161,7 @@ final class SpeechBridge {
         task = nil
         request = nil
         transcript = ""
-        if !hold.isPlaying { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
     }
 
     private func stopAudio() {
@@ -194,110 +173,6 @@ final class SpeechBridge {
         guard let data = try? JSONSerialization.data(withJSONObject: detail),
               let json = String(data: data, encoding: .utf8) else { return }
         webView?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('afkterm-speech',{detail:\(json)}))", completionHandler: nil)
-    }
-}
-
-// How the holding notes sound, from the page. Anything missing keeps the default:
-// soft triangle notes from a pentatonic scale an octave above middle C (a phone's
-// speaker plays little lower), a small random walk, one note about every second.
-struct HoldSound: Equatable {
-    var url: URL?
-    var notes: [Double] = [523.25, 587.33, 659.25, 783.99, 880, 1046.5]
-    var every = 1.1, gain = 0.3, attack = 0.06, decay = 3.0
-    var wave = "triangle"
-    var walk = true
-
-    init(_ d: [String: Any]) {
-        if let u = d["url"] as? String { url = URL(string: u) }
-        if let n = d["notes"] as? [NSNumber], !n.isEmpty { notes = n.map { $0.doubleValue } }
-        if let v = d["every"] as? NSNumber { every = max(0.05, v.doubleValue) }
-        if let v = d["gain"] as? NSNumber { gain = min(1, max(0, v.doubleValue)) }
-        if let v = d["attack"] as? NSNumber { attack = max(0.001, v.doubleValue) }
-        if let v = d["decay"] as? NSNumber { decay = max(0, v.doubleValue) }
-        if let v = d["wave"] as? String { wave = v }
-        if let v = d["walk"] as? Bool { walk = v }
-    }
-
-    func sample(phase: Double) -> Double {
-        switch wave {
-        case "sine": return sin(phase * 2 * .pi)
-        case "square": return phase < 0.5 ? 1 : -1
-        case "sawtooth": return 2 * phase - 1
-        default: return 4 * abs(phase - 0.5) - 1
-        }
-    }
-}
-
-final class HoldTone {
-    private let engine = AVAudioEngine()
-    private var node: AVAudioSourceNode?
-    private var player: AVQueuePlayer?
-    private var looper: AVPlayerLooper?
-    // Read by the audio thread; replaced only while the engine is stopped.
-    private let voice = Voice()
-    var isPlaying: Bool { engine.isRunning || player != nil }
-
-    private final class Voice {
-        var sound = HoldSound([:])
-        var index = 2
-        var phase = 0.0
-        var time = 0.0
-    }
-
-    func start(_ sound: HoldSound) throws {
-        if isPlaying { return }
-        if let url = sound.url {
-            let item = AVPlayerItem(url: url)
-            let queue = AVQueuePlayer()
-            queue.volume = Float(sound.gain)
-            looper = AVPlayerLooper(player: queue, templateItem: item)
-            player = queue
-            queue.play()
-            return
-        }
-        voice.sound = sound
-        voice.index = min(voice.index, sound.notes.count - 1)
-        if node == nil {
-            let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
-            let format = AVAudioFormat(standardFormatWithSampleRate: rate > 0 ? rate : 44100, channels: 1)!
-            let voice = self.voice
-            let step = 1 / format.sampleRate
-            let source = AVAudioSourceNode(format: format) { _, _, frameCount, buffers -> OSStatus in
-                let list = UnsafeMutableAudioBufferListPointer(buffers)
-                let s = voice.sound
-                for frame in 0..<Int(frameCount) {
-                    if voice.time >= s.every {
-                        voice.time = 0
-                        if s.walk {
-                            let moves = [-2, -1, 1, 2]
-                            voice.index = max(0, min(s.notes.count - 1, voice.index + moves[Int.random(in: 0..<moves.count)]))
-                        } else {
-                            voice.index = (voice.index + 1) % s.notes.count
-                        }
-                    }
-                    let t = voice.time
-                    let envelope = t < s.attack ? t / s.attack : exp(-(t - s.attack) * s.decay)
-                    let sample = Float(s.sample(phase: voice.phase) * envelope * s.gain)
-                    voice.phase += s.notes[voice.index] * step
-                    if voice.phase >= 1 { voice.phase -= 1 }
-                    voice.time += step
-                    for buffer in list { buffer.mData?.assumingMemoryBound(to: Float.self)[frame] = sample }
-                }
-                return noErr
-            }
-            engine.attach(source)
-            engine.connect(source, to: engine.mainMixerNode, format: format)
-            node = source
-        }
-        engine.prepare()
-        try engine.start()
-    }
-
-    func stop() {
-        if engine.isRunning { engine.stop() }
-        player?.pause()
-        looper = nil
-        player = nil
     }
 }
 

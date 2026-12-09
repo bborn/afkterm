@@ -72,24 +72,3 @@ export class SpeechDetector {
     return "talking";
   }
 }
-
-// Hears a voice coming in from the phone's mic levels (0…1, about 15 a second) before
-// any words are recognised, so hands-free's holding music can go quiet under you.
-// The music itself reaches the mic, so a voice is a level well above the usual one,
-// held for a few readings in a row.
-export class VoiceGate {
-  private floor=-1;
-  private loud=0;
-  private voiceAt=-Infinity;
-  push(level:number,now:number) {
-    if(this.floor<0)this.floor=level;
-    if(level>Math.max(.15,this.floor*2.5)){
-      if(++this.loud>=3)this.voiceAt=now;
-    } else {
-      this.loud=0;
-      this.floor=this.floor*.95+level*.05;
-    }
-  }
-  // A voice within the last two seconds.
-  voice(now:number){return now-this.voiceAt<2000;}
-}
