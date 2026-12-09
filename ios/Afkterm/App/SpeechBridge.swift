@@ -226,7 +226,7 @@ final class HoldTone {
                     let t = voice.time
                     let envelope = t < 0.06 ? t / 0.06 : exp(-(t - 0.06) * 3)
                     let triangle = 4 * abs(voice.phase - 0.5) - 1
-                    let sample = Float(triangle * envelope * 0.09)
+                    let sample = Float(triangle * envelope * 0.3)
                     voice.phase += voice.notes[voice.index] * step
                     if voice.phase >= 1 { voice.phase -= 1 }
                     voice.time += step
