@@ -42,7 +42,8 @@ function beep(freqs:number[],ms=90) {
 const sentSound=()=>beep([660,880]), missedSound=()=>beep([440,330],120), errorSound=()=>beep([300,220],160);
 // Holding music while Claude works: soft, slow notes from a pentatonic scale, quiet
 // enough to sit under a car's road noise, so the silence isn't a mystery.
-const HOLD_NOTES=[261.63,293.66,329.63,392,440,523.25];
+// An octave up from middle C: a phone's speaker barely plays anything lower.
+const HOLD_NOTES=[523.25,587.33,659.25,783.99,880,1046.5];
 class Hold {
   private timer?:ReturnType<typeof setTimeout>;
   private note=2;
@@ -52,12 +53,13 @@ class Hold {
     void audio.resume().catch(()=>{});
     const play=()=>{
       if(!audio)return;
+      void audio.resume().catch(()=>{});
       // A small random walk, so it never sounds like a loop.
       this.note=Math.max(0,Math.min(HOLD_NOTES.length-1,this.note+[-2,-1,1,2][Math.floor(Math.random()*4)]));
       const at=audio.currentTime, osc=audio.createOscillator(), gain=audio.createGain();
-      osc.type="sine";osc.frequency.value=HOLD_NOTES[this.note];
+      osc.type="triangle";osc.frequency.value=HOLD_NOTES[this.note];
       gain.gain.setValueAtTime(.0001,at);
-      gain.gain.exponentialRampToValueAtTime(.03,at+.08);
+      gain.gain.exponentialRampToValueAtTime(.09,at+.06);
       gain.gain.exponentialRampToValueAtTime(.0001,at+1.8);
       osc.connect(gain).connect(audio.destination);osc.start(at);osc.stop(at+1.9);
       this.timer=setTimeout(play,1100);
@@ -264,7 +266,11 @@ class Loop {
     const working=!!view?.working && !view.prompt && !view.question;
     const doing=working?activity(view?.messages ?? []):"";
     if(doing!==this.doing){this.doing=doing;this.hooks.show({doing});}
-    if(!working || this.speaking || this.talking){this.quietSince=now;this.hold.stop();return;}
+    if(!working || this.speaking || this.talking){
+      if(this.hold.playing)this.log(`hold stop audio=${audio?.state ?? "none"}`);
+      this.quietSince=now;this.hold.stop();return;
+    }
+    if(!this.hold.playing)this.log(`hold start audio=${audio?.state ?? "none"} native=${this.native()}`);
     this.hold.start();
     const quiet=now-this.quietSince;
     if(quiet>=FIRST_STATUS_MS && now-this.lastStatus>=STATUS_EVERY_MS && !this.queue.length){
