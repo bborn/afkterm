@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { agentName, api, errorMessage, useStoredState, type ClaudeView } from "./api";
 import { activity, command, groupParts, heardNothing, newSpeech, speechParts, type Speech, type SpeechState } from "./speech-text";
-import { SpeechDetector } from "./speech-detector";
+import { SpeechDetector, VoiceGate } from "./speech-detector";
 import { listenNative, nativeHold, nativeSpeech } from "./native-speech";
 import { answerPrompt, answerQuestion, describePrompt, describeQuestion, fullLabel, pendingPlan, plainLabel, promptDetails, questionDetails, questionHint, reviewAnswers, type Reply } from "./voice-answer";
 import type { Prompt, Question, QuestionAnswer } from "./api";
@@ -177,6 +177,7 @@ class Loop {
   private quietSince=Date.now();
   private lastStatus=0;
   private doing="";
+  private gate=new VoiceGate();
   constructor(private hooks:{
     send:(text:string,now?:boolean)=>Promise<void>;stop:()=>void;exit:()=>void;bargeIn:()=>boolean;show:(d:Partial<Display>)=>void;
     answer:(prompt:string,answer:QuestionAnswer)=>Promise<boolean>;choose:(p:Prompt,key:string)=>Promise<boolean>;
@@ -273,7 +274,8 @@ class Loop {
     const working=!!view?.working && !view.prompt && !view.question;
     const doing=working?activity(view?.messages ?? []):"";
     if(doing!==this.doing){this.doing=doing;this.hooks.show({doing});}
-    if(!working || this.speaking || this.talking){
+    // A voice coming in silences the music at once, before any words are recognised.
+    if(!working || this.speaking || this.talking || this.gate.voice(now)){
       if(this.hold.playing)this.log(`hold stop audio=${audio?.state ?? "none"}`);
       this.quietSince=now;this.hold.stop();return;
     }
@@ -400,7 +402,11 @@ class Loop {
     try {
       const text=await listenNative({
         signal:controller.signal,
-        onLevel:level=>this.hooks.show({level}),
+        onLevel:level=>{
+          this.gate.push(level,Date.now());
+          if(this.hold.playing && this.gate.voice(Date.now())){this.log("hold stop voice");this.hold.stop();}
+          this.hooks.show({level});
+        },
         onWords:words=>{
           if(!this.talking){this.talking=true;this.log("onset");}
           this.hooks.show({phase:"hearing",heard:words,note:""});
