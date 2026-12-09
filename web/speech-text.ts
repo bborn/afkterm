@@ -96,7 +96,7 @@ export type Command="stop"|"repeat"|"exit"|"more"|"no-more";
 // A short spoken command, or null for something to send to Claude.
 export function command(text:string,offeringMore:boolean):Command|null {
   const t=normalize(text).replace(/^(?:hey |ok |okay |please )/,"").replace(/ please$/,"");
-  if(/^(?:stop|stop claude|stop it|interrupt|escape)$/.test(t))return "stop";
+  if(/^(?:stop|stop stop|stop claude|stop it|stop that|stop now|stop working|interrupt|escape|abort|abort that|cancel that)$/.test(t))return "stop";
   if(/^(?:repeat|repeat that|say that again|what did you say|come again)$/.test(t))return "repeat";
   if(/^(?:exit|exit hands free|stop hands free|end hands free|hands free off|turn off hands free)$/.test(t))return "exit";
   if(offeringMore){

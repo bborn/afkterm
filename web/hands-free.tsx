@@ -40,18 +40,37 @@ function beep(freqs:number[],ms=90) {
   }
 }
 const sentSound=()=>beep([660,880]), missedSound=()=>beep([440,330],120), errorSound=()=>beep([300,220],160);
-// A soft low tick every few seconds while Claude works, so the quiet isn't a mystery.
-function workingSound() {
-  if(!audio)return;
-  void audio.resume().catch(()=>{});
-  const at=audio.currentTime, osc=audio.createOscillator(), gain=audio.createGain();
-  osc.frequency.value=520;gain.gain.setValueAtTime(.0001,at);
-  gain.gain.exponentialRampToValueAtTime(.05,at+.02);gain.gain.exponentialRampToValueAtTime(.0001,at+.18);
-  osc.connect(gain).connect(audio.destination);osc.start(at);osc.stop(at+.2);
+// Holding music while Claude works: soft, slow notes from a pentatonic scale, quiet
+// enough to sit under a car's road noise, so the silence isn't a mystery.
+const HOLD_NOTES=[261.63,293.66,329.63,392,440,523.25];
+class Hold {
+  private timer?:ReturnType<typeof setTimeout>;
+  private note=2;
+  get playing(){return !!this.timer;}
+  start() {
+    if(this.timer || !audio)return;
+    void audio.resume().catch(()=>{});
+    const play=()=>{
+      if(!audio)return;
+      // A small random walk, so it never sounds like a loop.
+      this.note=Math.max(0,Math.min(HOLD_NOTES.length-1,this.note+[-2,-1,1,2][Math.floor(Math.random()*4)]));
+      const at=audio.currentTime, osc=audio.createOscillator(), gain=audio.createGain();
+      osc.type="sine";osc.frequency.value=HOLD_NOTES[this.note];
+      gain.gain.setValueAtTime(.0001,at);
+      gain.gain.exponentialRampToValueAtTime(.03,at+.08);
+      gain.gain.exponentialRampToValueAtTime(.0001,at+1.8);
+      osc.connect(gain).connect(audio.destination);osc.start(at);osc.stop(at+1.9);
+      this.timer=setTimeout(play,1100);
+    };
+    play();
+  }
+  stop(){clearTimeout(this.timer);this.timer=undefined;}
 }
-// While Claude works: a tick this often, and a spoken word on what it's doing after
-// this long with nothing said, then again after the longer gap.
-const TICK_MS=4000, FIRST_STATUS_MS=20000, STATUS_EVERY_MS=60000;
+// You said stop: a clear falling pair, unlike any other sound here.
+const stopSound=()=>beep([784,392],110);
+// While Claude works: a spoken word on what it's doing after this long with
+// nothing said, then again after the longer gap.
+const FIRST_STATUS_MS=20000, STATUS_EVERY_MS=60000;
 
 // The Mac's voice when it's set up, asked once per app load.
 let macVoice:Promise<boolean>|null=null;
@@ -145,7 +164,7 @@ class Loop {
   private decision="";
   private changed=new Set<()=>void>();
   private ticker?:ReturnType<typeof setInterval>;
-  private lastTick=0;
+  private hold=new Hold();
   private quietSince=Date.now();
   private lastStatus=0;
   private doing="";
@@ -183,7 +202,7 @@ class Loop {
   }
   close() {
     this.log("exit");this.send();
-    this.closed=true;clearTimeout(this.settle);clearInterval(this.flush);clearInterval(this.ticker);
+    this.closed=true;clearTimeout(this.settle);clearInterval(this.flush);clearInterval(this.ticker);this.hold.stop();
     this.listening?.abort();this.speaking?.abort();
     document.removeEventListener("visibilitychange",this.visible);
     void this.lock?.release().catch(()=>{});
@@ -245,8 +264,8 @@ class Loop {
     const working=!!view?.working && !view.prompt && !view.question;
     const doing=working?activity(view?.messages ?? []):"";
     if(doing!==this.doing){this.doing=doing;this.hooks.show({doing});}
-    if(!working || this.speaking || this.talking){this.quietSince=now;return;}
-    if(now-this.lastTick>=TICK_MS){this.lastTick=now;workingSound();}
+    if(!working || this.speaking || this.talking){this.quietSince=now;this.hold.stop();return;}
+    this.hold.start();
     const quiet=now-this.quietSince;
     if(quiet>=FIRST_STATUS_MS && now-this.lastStatus>=STATUS_EVERY_MS && !this.queue.length){
       this.lastStatus=now;
@@ -411,7 +430,7 @@ class Loop {
     const said=command(text,offeringMore);
     if(said)this.log(`command ${said}`);
     if(said==="exit"){this.hooks.exit();return;}
-    if(said==="stop"){this.more=[];this.hooks.stop();sentSound();return;}
+    if(said==="stop"){await this.stopClaude();return;}
     if(said==="more"){await this.say(this.more);return;}
     if(said==="no-more"){this.more=[];return;}
     const decision=decisionOf(this.view);
@@ -424,6 +443,29 @@ class Loop {
     sentSound();
     // Claude reads it once it's done with what it's on, so say why nothing comes back yet.
     if(busy)this.hooks.show({note:`Sent. ${this.agent} will get to it when it finishes what it's doing.`});
+  }
+
+  // "Stop": everything here goes quiet, Claude gets Escape, and you hear whether it took.
+  private async stopClaude() {
+    this.hold.stop();
+    this.queue=[];this.more=[];this.speaking?.abort();
+    stopSound();
+    const busy=!!this.view?.working;
+    this.hooks.stop();
+    this.log(`stop busy=${busy}`);
+    if(!busy){this.hooks.show({note:"Stopped."});await this.speakText(`Stopped. ${this.agent} wasn't working on anything.`);return;}
+    this.hooks.show({note:"Stopping…"});
+    await this.until(()=>!this.view?.working,4000);
+    if(this.view?.working){
+      this.log("stop didn't take");
+      this.hooks.show({note:`${this.agent} is still going. Say stop again.`});
+      await this.speakText(`${this.agent} is still going. Say stop again.`);
+      return;
+    }
+    // Claude's own "Interrupted" isn't worth reading back.
+    for(const m of this.view?.messages ?? [])if(m.role==="assistant")this.heard.finished.add(m.id);
+    this.hooks.show({note:"Stopped."});
+    await this.speakText(`Stopped. What should ${this.agent} do instead?`);
   }
 
   // Your answer to a question or menu on screen.

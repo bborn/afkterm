@@ -63,3 +63,8 @@ test("what Claude is doing, from its latest tool call",()=>{
   assert.equal(activity([tool("mcp__claude_ai_Linear__get_issue",{})]),"Using get issue");
   assert.equal(activity([{role:"assistant",text:"Thinking it over"}]),"");
 });
+
+test("the ways of saying stop",()=>{
+  for(const said of ["Stop.","stop stop","Stop that!","abort","Cancel that."])assert.equal(command(said,false),"stop",said);
+  assert.equal(command("stop using the old API",false),null);
+});
