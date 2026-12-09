@@ -70,7 +70,7 @@ class Hold {
 const stopSound=()=>beep([784,392],110);
 // While Claude works: a spoken word on what it's doing after this long with
 // nothing said, then again after the longer gap.
-const FIRST_STATUS_MS=20000, STATUS_EVERY_MS=60000;
+const FIRST_STATUS_MS=12000, STATUS_EVERY_MS=60000;
 
 // The Mac's voice when it's set up, asked once per app load.
 let macVoice:Promise<boolean>|null=null;
