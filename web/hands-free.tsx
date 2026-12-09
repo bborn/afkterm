@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { agentName, api, errorMessage, useStoredState, type ClaudeView } from "./api";
-import { command, groupParts, heardNothing, newSpeech, speechParts, type Speech, type SpeechState } from "./speech-text";
+import { activity, command, groupParts, heardNothing, newSpeech, speechParts, type Speech, type SpeechState } from "./speech-text";
 import { SpeechDetector } from "./speech-detector";
 import { listenNative, nativeSpeech } from "./native-speech";
 import { answerPrompt, answerQuestion, describePrompt, describeQuestion, fullLabel, pendingPlan, plainLabel, promptDetails, questionDetails, questionHint, reviewAnswers, type Reply } from "./voice-answer";
@@ -40,6 +40,18 @@ function beep(freqs:number[],ms=90) {
   }
 }
 const sentSound=()=>beep([660,880]), missedSound=()=>beep([440,330],120), errorSound=()=>beep([300,220],160);
+// A soft low tick every few seconds while Claude works, so the quiet isn't a mystery.
+function workingSound() {
+  if(!audio)return;
+  void audio.resume().catch(()=>{});
+  const at=audio.currentTime, osc=audio.createOscillator(), gain=audio.createGain();
+  osc.frequency.value=520;gain.gain.setValueAtTime(.0001,at);
+  gain.gain.exponentialRampToValueAtTime(.05,at+.02);gain.gain.exponentialRampToValueAtTime(.0001,at+.18);
+  osc.connect(gain).connect(audio.destination);osc.start(at);osc.stop(at+.2);
+}
+// While Claude works: a tick this often, and a spoken word on what it's doing after
+// this long with nothing said, then again after the longer gap.
+const TICK_MS=4000, FIRST_STATUS_MS=20000, STATUS_EVERY_MS=60000;
 
 // The Mac's voice when it's set up, asked once per app load.
 let macVoice:Promise<boolean>|null=null;
@@ -88,7 +100,7 @@ const sentences=(part:string)=>part.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g)?.map(s
 
 export type Phase="listening"|"hearing"|"transcribing"|"speaking"|"waiting-on-you"|"error";
 // `asking` is what Claude is asking, shown with its `choices` while you answer.
-interface Display {phase:Phase;level:number;heard:string;sentence:string;before:string;note:string;error:string;asking:string;choices:string[]}
+interface Display {phase:Phase;level:number;heard:string;sentence:string;before:string;note:string;error:string;asking:string;choices:string[];doing:string}
 
 // Something on screen waiting for your answer.
 type Decision={kind:"question";q:Question}|{kind:"prompt";p:Prompt}|{kind:"menu"};
@@ -132,6 +144,11 @@ class Loop {
   private flush?:ReturnType<typeof setInterval>;
   private decision="";
   private changed=new Set<()=>void>();
+  private ticker?:ReturnType<typeof setInterval>;
+  private lastTick=0;
+  private quietSince=Date.now();
+  private lastStatus=0;
+  private doing="";
   constructor(private hooks:{
     send:(text:string)=>Promise<void>;stop:()=>void;exit:()=>void;bargeIn:()=>boolean;show:(d:Partial<Display>)=>void;
     answer:(prompt:string,answer:QuestionAnswer)=>Promise<boolean>;choose:(p:Prompt,key:string)=>Promise<boolean>;
@@ -159,13 +176,14 @@ class Loop {
     void this.keepAwake();
     document.addEventListener("visibilitychange",this.visible);
     this.flush=setInterval(()=>this.send(),4000);
+    this.ticker=setInterval(()=>this.whileWorking(),500);
     // Loads the Mac's voice now, so the first reply doesn't wait for it.
     void hasMacVoice().then(mac=>{if(mac)void api.speak("Ready.").catch(()=>{});});
     void this.run();
   }
   close() {
     this.log("exit");this.send();
-    this.closed=true;clearTimeout(this.settle);clearInterval(this.flush);
+    this.closed=true;clearTimeout(this.settle);clearInterval(this.flush);clearInterval(this.ticker);
     this.listening?.abort();this.speaking?.abort();
     document.removeEventListener("visibilitychange",this.visible);
     void this.lock?.release().catch(()=>{});
@@ -219,6 +237,23 @@ class Loop {
     for(const i of items)this.log(`${i.final?"reply":"update"} sentences=${i.sentences.length} talking=${this.talking}`);
     // Interrupt listening, unless you're in the middle of saying something.
     if(!this.talking)this.listening?.abort();
+  }
+  // While Claude works and nobody's talking: tick now and then, show what it's doing,
+  // and after a long quiet stretch say it out loud.
+  private whileWorking() {
+    const view=this.view, now=Date.now();
+    const working=!!view?.working && !view.prompt && !view.question;
+    const doing=working?activity(view?.messages ?? []):"";
+    if(doing!==this.doing){this.doing=doing;this.hooks.show({doing});}
+    if(!working || this.speaking || this.talking){this.quietSince=now;return;}
+    if(now-this.lastTick>=TICK_MS){this.lastTick=now;workingSound();}
+    const quiet=now-this.quietSince;
+    if(quiet>=FIRST_STATUS_MS && now-this.lastStatus>=STATUS_EVERY_MS && !this.queue.length){
+      this.lastStatus=now;
+      this.log("status");
+      this.queue.push({id:`status:${now}`,sentences:[`Still working.${doing?` ${doing}.`:""}`],final:false});
+      this.listening?.abort();
+    }
   }
   // Tapping the screen while Claude is speaking skips the rest.
   skip() {if(this.speaking){this.log("skip");this.more=[];this.speaking.abort();}}
@@ -480,7 +515,7 @@ export function HandsFree({view,send,stop,exit,answer,choose}:{
   answer:(prompt:string,answer:QuestionAnswer)=>Promise<boolean>;choose:(p:Prompt,key:string)=>Promise<boolean>;
 }) {
   const name=agentName(view?.agent);
-  const [d,setD]=useState<Display>({phase:"listening",level:0,heard:"",sentence:"",before:"",note:"",error:"",asking:"",choices:[]});
+  const [d,setD]=useState<Display>({phase:"listening",level:0,heard:"",sentence:"",before:"",note:"",error:"",asking:"",choices:[],doing:""});
   const loop=useRef<Loop|null>(null);
   // Off by default: with the mic on, an iPhone without headphones plays speech
   // through the quiet earpiece. Fine in the car or with AirPods.
@@ -526,7 +561,11 @@ export function HandsFree({view,send,stop,exit,answer,choose}:{
     <div className="handsfree-words">
       {d.phase==="speaking" && d.before && <p className="handsfree-before">{d.before}</p>}
       {big && <p className="handsfree-big" data-who={d.phase==="speaking" || d.phase==="waiting-on-you"?"claude":d.note?"note":"you"}>{big}</p>}
-      {!big && listening && !asking && <p className="handsfree-big handsfree-quiet">Talk to {name}</p>}
+      {d.phase==="listening" && !asking && working && <div className="handsfree-working" aria-live="polite">
+        <span className="handsfree-bars" aria-hidden="true"><i /><i /><i /></span>
+        <p>{d.doing || "Thinking"}…</p>
+      </div>}
+      {!big && listening && !asking && !working && <p className="handsfree-big handsfree-quiet">Talk to {name}</p>}
       {asking && <div className="handsfree-asking">
         {!big && <p className="handsfree-question">{d.asking}</p>}
         <ol className="handsfree-choices">{d.choices.map((c,i)=><li key={i}>{c}</li>)}</ol>

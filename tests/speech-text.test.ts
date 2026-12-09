@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { command, heardNothing, newSpeech, speakable, speechParts } from "../web/speech-text";
+import { activity, command, heardNothing, newSpeech, speakable, speechParts } from "../web/speech-text";
 
 test("reads the prose and says where code and tables were, without reading them",()=>{
   const said=speakable("Fixed the **login** redirect in `/Users/bruno/app/src/auth/session.ts`.\n\n```ts\nconst x=1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nWant me to push?");
@@ -53,4 +53,13 @@ test("updates while Claude works are short; the last message is read in full, wi
   const resumed=newSpeech([msg("a5",long)],null,state);
   assert.equal(resumed[0].sentences.length,3);
   assert.deepEqual(newSpeech([msg("a5",long)],"a5",state)[0].sentences,["It should not take more than a few minutes, I think."]);
+});
+
+test("what Claude is doing, from its latest tool call",()=>{
+  const tool=(name:string,input:object,status="pending")=>({role:"tool",name,text:JSON.stringify(input),status});
+  assert.equal(activity([tool("Bash",{command:"npm test",description:"Run the test suite"})]),"Running the test suite");
+  assert.equal(activity([tool("Bash",{command:"git status --short"})]),"Running git status");
+  assert.equal(activity([tool("Edit",{file_path:"/home/me/app/src/layout.css"})]),"Editing layout.css");
+  assert.equal(activity([tool("mcp__claude_ai_Linear__get_issue",{})]),"Using get issue");
+  assert.equal(activity([{role:"assistant",text:"Thinking it over"}]),"");
 });

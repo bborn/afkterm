@@ -105,3 +105,32 @@ export function command(text:string,offeringMore:boolean):Command|null {
   }
   return null;
 }
+
+// What Claude is doing right now, from its latest tool call this turn: "Running the
+// test suite", "Editing layout.css". Empty when it's only thinking.
+export function activity(messages:{role:string;name?:string;text:string;status?:string}[]):string {
+  const last=messages.at(-1);
+  if(!last || last.role!=="tool" || last.status==="completed" && last.name==="Output")return "";
+  let input:Record<string,unknown>={};
+  try {input=JSON.parse(last.text) as Record<string,unknown>;} catch {}
+  const str=(k:string)=>typeof input[k]==="string"?(input[k] as string).trim():"";
+  const file=basename(str("file_path") || str("path") || str("notebook_path"));
+  const lower=(s:string)=>s.charAt(0).toLowerCase()+s.slice(1);
+  switch(last.name){
+    case "Bash": {
+      const what=str("description");
+      if(what)return `Running ${lower(what).replace(/^run(?:ning)? /,"")}`.replace(/\.$/,"");
+      const cmd=str("command").split(/\s+/).slice(0,2).join(" ");
+      return cmd?`Running ${cmd}`:"Running a command";
+    }
+    case "Read": return file?`Reading ${file}`:"Reading a file";
+    case "Edit": case "MultiEdit": return file?`Editing ${file}`:"Editing a file";
+    case "Write": return file?`Writing ${file}`:"Writing a file";
+    case "Grep": case "Glob": return "Searching the code";
+    case "WebSearch": return "Searching the web";
+    case "WebFetch": return "Reading a web page";
+    case "Task": case "Agent": return str("description")?`Running a helper: ${lower(str("description"))}`:"Running a helper";
+    case "TodoWrite": return "Updating its to-do list";
+    default: return last.name && last.name!=="Output"?`Using ${last.name.replace(/^mcp__\w+__/,"").replace(/[_-]+/g," ")}`:"";
+  }
+}
