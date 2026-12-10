@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import Speech
 import WebKit
 
@@ -10,6 +11,7 @@ import WebKit
 //   {type: "partial", text}         the words so far
 //   {type: "final", text}           after stop; "" if nothing was heard
 //   {type: "error", message}        listening ended with a problem
+// start can carry buzz: true for a small tap on the phone once it's recording.
 // Everything here runs on the main thread; audio and recognition callbacks hop back to it.
 final class SpeechBridge {
     weak var webView: WKWebView?
@@ -22,25 +24,38 @@ final class SpeechBridge {
     private var lastLevel = Date.distantPast
     // Each start gets a new number, so callbacks from an older recording are ignored.
     private var session = 0
+    // Turns the audio session off a few seconds after the last recording.
+    private var idle: DispatchWorkItem?
+    private let buzz = UIImpactFeedbackGenerator(style: .light)
+
+    init() {
+        // Set up front, so a press only has to switch it on. Setting the category
+        // without activating it leaves other apps' audio alone.
+        try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
+    }
 
     func receive(_ body: Any) {
         guard let body = body as? [String: Any], let action = body["action"] as? String else { return }
         switch action {
-        case "start": start(locale: body["locale"] as? String)
+        case "start": start(locale: body["locale"] as? String, buzz: body["buzz"] as? Bool ?? false)
         case "stop": stop()
         case "cancel": cancel()
         default: break
         }
     }
 
-    private func start(locale: String?) {
+    private func start(locale: String?, buzz: Bool) {
         cancel()
+        idle?.cancel()
         let id = session
+        if buzz { self.buzz.prepare() }
         authorize { [weak self] problem in
             guard let self, id == self.session else { return }
             if let problem { return self.send(["type": "error", "message": problem]) }
             do {
                 try self.begin(locale: locale, id: id)
+                // Felt the moment the mic is recording, so you know when to start talking.
+                if buzz { self.buzz.impactOccurred() }
             } catch {
                 self.cancel()
                 self.send(["type": "error", "message": "Couldn't start listening. \(error.localizedDescription)"])
@@ -49,6 +64,10 @@ final class SpeechBridge {
     }
 
     private func authorize(_ done: @escaping (String?) -> Void) {
+        // Already allowed: go straight on, without the round trips of asking.
+        if SFSpeechRecognizer.authorizationStatus() == .authorized && AVAudioApplication.shared.recordPermission == .granted {
+            return done(nil)
+        }
         SFSpeechRecognizer.requestAuthorization { status in
             DispatchQueue.main.async {
                 guard status == .authorized else {
@@ -161,7 +180,14 @@ final class SpeechBridge {
         task = nil
         request = nil
         transcript = ""
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        // Left on for a little while, so the next press starts recording sooner.
+        idle?.cancel()
+        let off = DispatchWorkItem { [weak self] in
+            guard let self, self.request == nil else { return }
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        idle = off
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: off)
     }
 
     private func stopAudio() {

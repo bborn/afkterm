@@ -3,7 +3,7 @@ import { api, errorMessage, type InputSkill, type Upload } from "./api";
 import { CloseIcon, EditIcon, MicIcon, PlusIcon, SendIcon } from "./icons";
 import { useVoice, useVoiceAvailable } from "./voice";
 import { nativeSpeech } from "./native-speech";
-import { pressEnd, slideCancels, type Press } from "./push-to-talk";
+import { HOLD_MS, pressEnd, slideCancels, type Press } from "./push-to-talk";
 import { AttachmentTile, draggingFiles, kindOf, namedFile } from "./attachments";
 
 // `preview` is a local copy of an image, shown until it's sent.
@@ -165,7 +165,7 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
     pressed.current=Date.now();
     setHeld(true);setCancelling(false);
   }
-  async function pressUp(e:React.PointerEvent<HTMLButtonElement>,lost=false) {
+  async function pressUp(e:{pointerId:number;clientX:number;clientY:number},lost=false) {
     const p=press.current;if(!p || p.id!==e.pointerId)return;
     press.current=null;setHeld(false);setCancelling(false);
     const token=pressed.current;setTimeout(()=>{if(pressed.current===token)pressed.current=0;},500);
@@ -175,6 +175,36 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
     await p.starting;
     if(end==="cancel")cancelVoice();
     else if(end==="send")await finishVoice(false);
+  }
+
+  // Holding the empty message box works like holding the mic: a much bigger target.
+  // A tap still just opens the keyboard. The box goes away once recording starts,
+  // so the rest of the press is followed on the window.
+  const fieldPress=useRef<{id:number;x:number;y:number;timer:number}|null>(null);
+  function fieldDown(e:React.PointerEvent<HTMLTextAreaElement>) {
+    if(e.button!==0 || e.pointerType==="mouse" || !showMic || voice.state!=="idle" || disabled || sending || press.current)return;
+    const {pointerId:id,clientX:x,clientY:y}=e, at=Date.now();
+    const timer=window.setTimeout(()=>{
+      fieldPress.current=null;
+      input.current?.blur();
+      setError("");
+      press.current={id,at,x,y,starting:startVoice()};
+      setHeld(true);setCancelling(false);
+      const move=(ev:PointerEvent)=>{const p=press.current;if(p && ev.pointerId===id)setCancelling(slideCancels(p,ev.clientX,ev.clientY));};
+      const up=(ev:PointerEvent)=>{
+        if(ev.pointerId!==id)return;
+        off();void pressUp(ev,ev.type==="pointercancel");
+      };
+      const off=()=>{window.removeEventListener("pointermove",move);window.removeEventListener("pointerup",up);window.removeEventListener("pointercancel",up);};
+      window.addEventListener("pointermove",move);window.addEventListener("pointerup",up);window.addEventListener("pointercancel",up);
+    },HOLD_MS);
+    fieldPress.current={id,x,y,timer};
+  }
+  // Moving (a scroll or a text selection) or letting go early makes it an ordinary touch.
+  function fieldEnd(e:React.PointerEvent<HTMLTextAreaElement>,moved=false) {
+    const f=fieldPress.current;if(!f || f.id!==e.pointerId)return;
+    if(moved && Math.hypot(e.clientX-f.x,e.clientY-f.y)<10)return;
+    clearTimeout(f.timer);fieldPress.current=null;
   }
 
   const voiceOn=voice.state!=="idle" || held;
@@ -219,6 +249,8 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
           placeholder={mode==="claude"?`Message ${agent}`:"Type a command"}
           autoCapitalize={mode==="terminal"?"off":"sentences"} autoCorrect={mode==="terminal"?"off":"on"} spellCheck={mode==="claude"}
           onChange={e=>setText(e.target.value)}
+          onPointerDown={fieldDown} onPointerMove={e=>fieldEnd(e,true)} onPointerUp={e=>fieldEnd(e)} onPointerCancel={e=>fieldEnd(e)}
+          onContextMenu={e=>{if(fieldPress.current || held)e.preventDefault();}}
           // A copied screenshot pastes in as a file.
           onPaste={e=>{
             const pasted=Array.from(e.clipboardData.files);

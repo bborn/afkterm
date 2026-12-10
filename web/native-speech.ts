@@ -179,7 +179,8 @@ export function useNativeVoice(onError:(message:string)=>void) {
     started.current=Date.now();
     earlier.current="";current.current="";emptyRestarts.current=0;
     setSeconds(0);setLevel(0);setPartial("");enter("recording");
-    post({action:"start"});
+    // A small buzz once it's really recording, so you know when to talk.
+    post({action:"start",buzz:true});
   }
   function cancel() {
     post({action:"cancel"});
