@@ -60,7 +60,7 @@ test("lists sub-agents under the agent that started them, theirs under them",()=
 });
 
 test("finds sub-agents by their parent when the app isn't open",()=>{
-  const sessions=sessionsFrom([terminal("t1",{labels:{where:"work / lead"}}),terminal("t5",{parent:"t1"})],null);
+  const sessions=sessionsFrom([terminal("t1",{labels:{where:"work / lead"}}),terminal("t5",{parent:"t1",labels:{where:"work / lead"}})],null);
   assert.deepEqual(sessions.map(s=>[s.id,s.parent,s.tabName]),[["t1",null,"lead"],["t5","t1","lead"]]);
 });
 

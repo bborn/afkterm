@@ -188,7 +188,9 @@ export function sessionsFrom(terminals:Terminal[],spaces:AppSpace[]|null):Sessio
   const groups=new Map<string,Session["group"]>();
   const tabs=new Map<string,{index:number;panes:number}>();
   for(const t of terminals){
-    if(t.state!=="live")continue;
+    if(t.state!=="live" || placed.has(t.address))continue;
+    // A sub-agent carries its parent's place too; it's listed under the parent.
+    if(t.parent && byAddress.get(t.parent)?.state==="live")continue;
     const where=t.labels.where || "";
     const space=t.labels["herdr.space"] || where.split(" / ")[0];
     const tab=t.labels["herdr.tab"] || where.split(" / ").slice(1).join(" / ");
