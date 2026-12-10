@@ -34,6 +34,8 @@ interface Terminal {
   address:string;state:string;cols:number;rows:number;cwd:string|null;title:string;name:string|null;
   foreground:{pid:number;name:string;argv:string[];cwd:string|null}|null;
   status:{app?:string;state?:string;kind?:string;msg?:string}|null;labels:Record<string,string>;turn?:number;
+  // The terminal that started this one with `hc run`, for a sub-agent.
+  parent?:string|null;
 }
 
 // Herdr's shared rule (docs/labels.md in herdr-app): blocked or error needs you; a
@@ -49,12 +51,14 @@ export function attention(t:Pick<Terminal,"status"|"labels"|"turn">):"blocked"|"
 }
 const askOf=(t:Pick<Terminal,"status">)=>attention(t as Terminal)==="blocked"?str(t.status?.msg).replace(/^answer:\s*/i,"").replace(/\s+/g," ").trim().slice(0,300):"";
 const doingOf=(t:Pick<Terminal,"status">)=>t.status?.state==="working"?str(t.status?.msg).replace(/\s+/g," ").trim().slice(0,300):"";
-interface AppTerminal {terminal:string;pane:string;status:string|null;app:string|null;name:string|null}
+interface AppTerminal {terminal:string;pane:string;status:string|null;app:string|null;name:string|null;sub_agents?:string[]}
 interface AppTab {id:string;name:string;active:boolean;terminals:AppTerminal[]}
 interface AppSpace {id:string;name:string;folder:string|null;machine:string|null;active:boolean;tabs:AppTab[]}
 interface Place {space:string;tab:string;pane:string}
 
 const places=new Map<string,Place>();
+// Sub-agents from the last listing, to the terminal that started each.
+const parents=new Map<string,string>();
 const transcripts=new Map<string,string>();
 const str=(v:unknown)=>typeof v==="string"?v:"";
 const isRemote=(address:string)=>address.includes("/");
@@ -116,11 +120,40 @@ export function tabLabel(tab:AppTab,byAddress:Map<string,Terminal>) {
   return telling?title:tab.name;
 }
 
-// One row per pane, in the order the app shows them. Each space is a group;
-// Herdr has one window.
+// The sub-agents a terminal started, and theirs, in order: the app lists a pane's
+// own, and herdr-core records each one's parent.
+export function subAgents(address:string,terminals:Terminal[],listed:string[]=[]):{t:Terminal;parent:string;depth:number}[] {
+  const byAddress=new Map(terminals.map(t=>[t.address,t]));
+  const out:{t:Terminal;parent:string;depth:number}[]=[];
+  const seen=new Set([address]);
+  const walk=(parent:string,depth:number,first:string[])=>{
+    const kids=[...new Set([...first,...terminals.filter(t=>t.parent===parent).map(t=>t.address)])].sort();
+    for(const a of kids){
+      const t=byAddress.get(a);
+      if(!t || seen.has(a) || t.state!=="live")continue;
+      seen.add(a);out.push({t,parent,depth});
+      walk(a,depth+1,[]);
+    }
+  };
+  walk(address,1,listed);
+  return out;
+}
+
+// One row per pane, in the order the app shows them, each followed by its
+// sub-agents. Each space is a group; Herdr has one window.
 export function sessionsFrom(terminals:Terminal[],spaces:AppSpace[]|null):Session[] {
   const byAddress=new Map(terminals.map(t=>[t.address,t]));
   const sessions:Session[]=[];
+  const placed=new Set<string>();
+  parents.clear();
+  const withSubAgents=(row:Session,listed?:string[])=>{
+    sessions.push(row);placed.add(row.id);
+    for(const {t,parent,depth} of subAgents(row.id,terminals,listed)){
+      if(placed.has(t.address))continue;
+      placed.add(t.address);parents.set(t.address,parent);
+      sessions.push({...base(t),name:t.name || t.title || "",tabName:row.tabName,group:row.group,tabIndex:row.tabIndex,paneIndex:row.paneIndex,selected:false,parent,depth});
+    }
+  };
   const base=(t:Terminal)=>{
     const shell=!t.foreground || SHELLS.has(t.foreground.name);
     const agent=agentOf(t), claude=!!agent;
@@ -130,6 +163,7 @@ export function sessionsFrom(terminals:Terminal[],spaces:AppSpace[]|null):Sessio
       processing:t.status?.state==="working" || (!shell && !claude),atPrompt:shell && !claude,claude,
       windowId:1,windowName:"Herdr",
       attention:attention(t),ask:askOf(t),doing:doingOf(t),title:"",turn:t.turn ?? null,
+      parent:null,depth:0,
     };
   };
   if(spaces){
@@ -143,8 +177,8 @@ export function sessionsFrom(terminals:Terminal[],spaces:AppSpace[]|null):Sessio
           if(!t || t.state!=="live")return;
           places.set(t.address,{space:space.id,tab:tab.id,pane:entry.pane});
           const row=base(t);
-          sessions.push({...row,name:row.name || entry.name || "",tabName:tabLabel(tab,byAddress),group,tabIndex,paneIndex:pi+1,
-            selected:space.active && tab.active && pi===0});
+          withSubAgents({...row,name:row.name || entry.name || "",tabName:tabLabel(tab,byAddress),group,tabIndex,paneIndex:pi+1,
+            selected:space.active && tab.active && pi===0},entry.sub_agents);
         });
       }
     });
@@ -158,12 +192,12 @@ export function sessionsFrom(terminals:Terminal[],spaces:AppSpace[]|null):Sessio
     const where=t.labels.where || "";
     const space=t.labels["herdr.space"] || where.split(" / ")[0];
     const tab=t.labels["herdr.tab"] || where.split(" / ").slice(1).join(" / ");
-    if(!space)continue; // a worker nobody placed
+    if(!space)continue; // a worker nobody placed, or a sub-agent (added under its parent)
     if(!groups.has(space))groups.set(space,{id:space,name:where.split(" / ")[0] || space,color:COLORS[groups.size%COLORS.length],collapsed:false});
     const key=`${space}\n${tab}`;
     const slot=tabs.get(key) ?? {index:tabs.size+1,panes:0};
     slot.panes++;tabs.set(key,slot);
-    sessions.push({...base(t),tabName:where.split(" / ").slice(1).join(" / ") || tab,group:groups.get(space)!,tabIndex:slot.index,paneIndex:slot.panes,selected:false});
+    withSubAgents({...base(t),tabName:where.split(" / ").slice(1).join(" / ") || tab,group:groups.get(space)!,tabIndex:slot.index,paneIndex:slot.panes,selected:false});
   }
   return sessions;
 }
@@ -179,7 +213,7 @@ export async function list(signal:AbortSignal):Promise<SessionList> {
   signal.throwIfAborted();
   // terminal.list covers this Mac; ask for panes on other machines one by one.
   const known=new Set(terminals.map(t=>t.address));
-  const missing=(spaces ?? []).flatMap(s=>s.tabs.flatMap(t=>t.terminals.map(e=>e.terminal))).filter(a=>!known.has(a)).slice(0,100);
+  const missing=(spaces ?? []).flatMap(s=>s.tabs.flatMap(t=>t.terminals.flatMap(e=>[e.terminal,...e.sub_agents ?? []]))).filter(a=>!known.has(a)).slice(0,100);
   if(missing.length)terminals=[...terminals,...(await Promise.all(missing.map(terminal=>hc.call<Terminal>("terminal.get",{terminal},5000).catch(()=>null)))).filter((t):t is Terminal=>!!t)];
   const titles=claudeTitles(terminals.filter(t=>isClaude(t) && t.state==="live" && t.foreground?.pid && !isRemote(t.address)).map(t=>({address:t.address,pid:t.foreground!.pid})));
   const sessions=sessionsFrom(terminals,spaces).map(s=>titles.has(s.id)?{...s,title:titles.get(s.id)!}:s);
@@ -286,6 +320,7 @@ export async function localCwd(sessionId:string) {
 async function place(sessionId:string,signal:AbortSignal):Promise<Place> {
   let found=places.get(sessionId);
   if(!found){await list(signal);found=places.get(sessionId);}
+  if(!found && parents.has(sessionId))throw Error("A sub-agent has no tab of its own. Its parent's tab has it.");
   if(!found)throw Error("Open Herdr on this Mac to manage its tabs.");
   return found;
 }
@@ -318,7 +353,9 @@ export async function action(input:Action,signal:AbortSignal):Promise<{sessionId
     await hc.type(input.sessionId,input.text+(input.enter?"\r":""));
     return {sessionId:input.sessionId};
   case "focus":
-    await appCommand("pane.focus",{terminal:input.sessionId},signal);
+    // A sub-agent has no pane: Herdr shows it over its parent's tab.
+    if(!places.has(input.sessionId) && parents.has(input.sessionId))await appCommand("terminal.peek",{terminal:input.sessionId},signal);
+    else await appCommand("pane.focus",{terminal:input.sessionId},signal);
     return {sessionId:input.sessionId};
   case "rename":{
     const {tab}=await place(input.sessionId,signal);
@@ -333,6 +370,12 @@ export async function action(input:Action,signal:AbortSignal):Promise<{sessionId
     return {sessionId:null};
   }
   case "close-tab":{
+    // Only the sub-agent (and any it started), never its parent's tab.
+    if(!places.has(input.sessionId) && parents.has(input.sessionId)){
+      await hc.call("terminal.kill",{terminal:input.sessionId});
+      parents.delete(input.sessionId);
+      return {sessionId:null};
+    }
     const {tab}=await place(input.sessionId,signal);
     await appCommand("tab.close",{id:tab,confirmed:true},signal);
     places.delete(input.sessionId);

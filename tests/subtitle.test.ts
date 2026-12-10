@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sessionSchema } from "../server/contract";
-import { subtitle } from "../web/session-text";
+import { subtitle, tabLabel } from "../web/session-text";
 
 const tab=(over:Record<string,unknown>)=>sessionSchema.parse({id:"t1",name:"",tabName:"",windowId:1,windowName:"Herdr",group:null,tabIndex:1,paneIndex:1,
   tty:"",profile:"",cwd:"/Users/someone/code/shop",processing:false,atPrompt:false,claude:true,selected:false,...over});
@@ -40,4 +40,10 @@ test("reads the newest automatic title, adding only what was written since",asyn
   assert.equal(await fileTitle(path),"Old");
   await appendFile(path,'tle":"New"}\n{"type":"assistant"}\n');
   assert.equal(await fileTitle(path),"New");
+});
+
+test("a sub-agent is named for itself and says what it is",()=>{
+  const s=tab({parent:"t0",depth:1,name:"reviewer",tabName:"🛒 Shop",claude:false,processing:true});
+  assert.equal(tabLabel(s),"reviewer");
+  assert.equal(subtitle(s,1),"Sub-agent · Running · ~/code/shop");
 });

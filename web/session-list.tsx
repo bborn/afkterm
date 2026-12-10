@@ -215,7 +215,7 @@ export function SessionList({host,app="iTerm2",moveTabs=false,data,error,refresh
         return <section key={`${section.key}:${i}`}>
           {windows>1 && (i===0 || sections[i-1].windowId!==section.windowId) && <p className="window-label">Window {section.windowId}</p>}
           <GroupHeader view={view} section={section} folded={folded} />
-          {!folded && section.sessions.map(s=><Row key={s.id} session={s} section={section.key} subtitle={subtitle(s,section.sessions.filter(p=>p.tabIndex===s.tabIndex).length)} open={()=>open(s.id)} close={()=>setClosing(s)}
+          {!folded && section.sessions.map(s=><Row key={s.id} session={s} section={section.key} subtitle={subtitle(s,section.sessions.filter(p=>p.tabIndex===s.tabIndex && !p.parent).length)} open={()=>open(s.id)} close={()=>setClosing(s)}
             {...lift(section.key,s.tabIndex)} hold={canDrag && section.sessions.length>1?y=>pickUp(section.key,s.tabIndex,y):undefined} />)}
         </section>;
       })}
@@ -226,8 +226,9 @@ export function SessionList({host,app="iTerm2",moveTabs=false,data,error,refresh
       {label:"New window",onSelect:()=>void run(api.newWindow)},
     ]} />
     <NotifySheet open={bell} onClose={()=>setBell(false)} notify={notify} />
-    <Sheet open={!!closing} onClose={()=>setClosing(null)} title={closing?`Close “${tabLabel(closing)}”?`:""} message="This closes the tab and all its panes. Running programs may stop."
-      actions={closing?[{label:"Close tab",destructive:true,onSelect:()=>void run(()=>api.action(closing.id,{kind:"close-tab",confirmed:true}),false)}]:[]} />
+    <Sheet open={!!closing} onClose={()=>setClosing(null)} title={closing?`Close “${tabLabel(closing)}”?`:""}
+      message={closing?.parent?"This ends the sub-agent and any it started. Its parent keeps running.":"This closes the tab and all its panes. Running programs may stop."}
+      actions={closing?[{label:closing.parent?"End sub-agent":"Close tab",destructive:true,onSelect:()=>void run(()=>api.action(closing.id,{kind:"close-tab",confirmed:true}),false)}]:[]} />
   </div>;
 }
 
@@ -265,7 +266,8 @@ function Row({session:s,section,subtitle,open,close,dy,lifted,hold}:{session:Ses
   return <div className="row-wrap" data-section={section} data-tab={s.tabIndex} data-id={s.id} data-lifted={lifted || undefined}
     style={dy || lifted?{transform:`translateY(${dy}px)`}:undefined}>
     {(revealed || offset<0) && <button type="button" className="row-close" onClick={()=>{setRevealed(false);close();}}>Close</button>}
-    <button type="button" className="row" data-selected={s.selected} style={{transform:`translateX(${offset || (revealed?-88:0)}px)`}}
+    <button type="button" className="row" data-selected={s.selected} data-depth={s.depth || undefined}
+      style={{transform:`translateX(${offset || (revealed?-88:0)}px)`,...(s.depth?{paddingLeft:14+Math.min(s.depth,4)*18}:{})}}
       onTouchStart={e=>{
         swiped.current=false;held.current=false;lastTouch.current=Date.now();
         const t=e.touches[0];gesture.current={x:t.clientX,y:t.clientY,dx:0,dy:0};

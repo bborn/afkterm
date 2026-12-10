@@ -23,6 +23,10 @@ export const sessionSchema = z.object({
   title: z.string().max(200).default(""),
   // Herdr's turn counter, for marking it seen; null on iTerm.
   turn: z.number().nullable().default(null),
+  // A Herdr sub-agent: the session that started it (listed just above it, in its
+  // tab, without a pane of its own), and how many starters up the tab's agent is.
+  parent: sessionId.nullable().default(null),
+  depth: z.number().int().min(0).default(0),
 });
 export type Session = z.infer<typeof sessionSchema>;
 export const listSchema = z.object({ running: z.boolean(), sessions: z.array(sessionSchema), truncated: z.boolean(), metadataError: z.string().optional() });

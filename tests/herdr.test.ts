@@ -42,6 +42,28 @@ test("falls back to herdr-core's labels when the app isn't open",()=>{
   assert.deepEqual(sessions.map(s=>[s.id,s.group?.name,s.tabName,s.tabIndex,s.paneIndex]),[["t1","work","shell",1,1],["t2","work","shell",1,2],["t3","home","notes",2,1]]);
 });
 
+test("lists sub-agents under the agent that started them, theirs under them",()=>{
+  const sessions=sessionsFrom([
+    terminal("t1"),
+    terminal("t5",{parent:"t1",name:"reviewer",status:{app:"claude-code",state:"working",msg:"Reading the diff"}}),
+    terminal("t6",{parent:"t5",name:"tests"}),
+    terminal("t7",{parent:"t1",state:"finished"}),
+    terminal("t2"),
+  ],[{id:"sp1",name:"work",folder:"/work",machine:null,active:true,tabs:[
+    {id:"tb1",name:"lead",active:true,terminals:[{terminal:"t1",pane:"p1",status:null,app:null,name:null,sub_agents:["t5"]}]},
+    {id:"tb2",name:"other",active:false,terminals:[{terminal:"t2",pane:"p2",status:null,app:null,name:null}]},
+  ]}]);
+  assert.deepEqual(sessions.map(s=>[s.id,s.parent,s.depth,s.tabIndex,s.name]),[
+    ["t1",null,0,1,""],["t5","t1",1,1,"reviewer"],["t6","t5",2,1,"tests"],["t2",null,0,2,""],
+  ]);
+  assert.equal(sessions[1].doing,"Reading the diff");
+});
+
+test("finds sub-agents by their parent when the app isn't open",()=>{
+  const sessions=sessionsFrom([terminal("t1",{labels:{where:"work / lead"}}),terminal("t5",{parent:"t1"})],null);
+  assert.deepEqual(sessions.map(s=>[s.id,s.parent,s.tabName]),[["t1",null,"lead"],["t5","t1","lead"]]);
+});
+
 test("recognizes Claude by its status or its command",()=>{
   assert.equal(isClaude({status:{app:"claude-code"},foreground:null}),true);
   assert.equal(isClaude({status:null,foreground:{pid:1,name:"2.1.318",argv:["/usr/local/bin/claude"],cwd:null}}),true);
