@@ -184,3 +184,30 @@ test("reads a question with a notice below the key hints",()=>{
   assert.deepEqual(q.options.map(o=>o.label),["Browser 2","Browser 1"]);
   assert.deepEqual(q.other,{key:"3",text:"",checked:false});
 });
+
+test("reads the newer layout titled \"Ask · …\"",()=>{
+  const rule="─".repeat(120);
+  const q=claudeQuestion([
+    "  Ran 1 shell command","",rule,
+    "  Ask · Reply Sam","",
+    "  │ Sam asked about missing views. Send this reply from you?",
+    "  │",
+    "  │ Hi Sam,",
+    "  │ Thanks for sending that.",
+    "    1. Send Fri 8:00 CT (Recommended)",
+    "       Scheduled for tomorrow morning.",
+    "    2. I'll edit it",
+    "       Tell me what to change.",
+    "    3. Skip",
+    "       Nothing is sent.",
+    "  ❯ 4. 234","",
+    "  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel",
+    rule.slice(0,110)+" Sales ─",
+  ].join("\n"));
+  assert.ok(q);
+  assert.deepEqual(q.tabs,[{label:"Reply Sam",answered:false}]);
+  assert.equal(q.prompt,"Sam asked about missing views. Send this reply from you?\n\nHi Sam,\nThanks for sending that.");
+  assert.deepEqual(q.options.map(o=>[o.key,o.label,o.detail]),[["1","Send Fri 8:00 CT (Recommended)","Scheduled for tomorrow morning."],["2","I'll edit it","Tell me what to change."],["3","Skip","Nothing is sent."]]);
+  assert.deepEqual(q.other,{key:"4",text:"234",checked:true});
+  assert.equal(q.cursor,"other");
+});

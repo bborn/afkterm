@@ -29,6 +29,9 @@ const CHECKED=new Set(["✔","✓","x","X","☒","■","●"]);
 const FREE_TEXT_PLACEHOLDER=/^Type something\.?$/;
 
 function tabsLine(line:string) {
+  // Newer Claude Code titles a question "Ask · Reply to the customer" instead of drawing tabs.
+  const ask=/^\s*Ask · (\S.*?)\s*$/.exec(line);
+  if(ask)return [{mark:"☐",label:ask[1]}];
   if(!/^\s*(?:←\s+)?[☐☒✔]\s+\S/.test(line))return undefined;
   const tokens=line.replace(/^\s*←\s*/,"").replace(/\s*→\s*$/,"").trim().split(/\s{2,}/);
   const tabs=tokens.map(t=>TAB.exec(t.trim()));
@@ -70,7 +73,7 @@ export function claudeQuestion(screen:string):Question|undefined {
   while(end>=0 && (!lines[end].trim() || /^\s*[─━]{8,}(?:\s+\S.*?\s+[─━]+)?\s*$/.test(lines[end])))end--;
   let footer=-1;
   // Notices (an action blocked by auto mode, say) can sit below them, so look a few lines further up.
-  for(let i=end;i>=0 && end-i<8;i--)if(/Enter to (?:select|confirm)/i.test(lines[i])){footer=i;break;}
+  for(let i=end;i>=0 && end-i<8;i--)if(/Enter to (?:select|confirm|submit)/i.test(lines[i])){footer=i;break;}
   if(footer<0){
     // The review tab has no key hints: it ends with "1. Submit answers / 2. Cancel".
     const tail=lines.slice(Math.max(0,last-30),last+1).join("\n");
