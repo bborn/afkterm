@@ -15,7 +15,7 @@ export function liveClaudeState(text:string) {
   const question=claudeQuestion(text);
   if(question)return {question,prompt:undefined,working:false,mode:claudeMode(text),menu:false};
   const prompt=liveClaudePrompt(text);
-  if(prompt?.options.some(o=>/^Type something\.?$/.test(o.label)))logMissedQuestion(prompt.question,text);
+  if(prompt?.options.some(o=>/^Type something(?: else)?\.?$/.test(o.label)))logMissedQuestion(prompt.question,text);
   return {prompt,working:claudeWorking(text),mode:claudeMode(text),menu:claudeMenu(text)};
 }
 

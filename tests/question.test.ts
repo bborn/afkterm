@@ -211,3 +211,18 @@ test("reads the newer layout titled \"Ask · …\"",()=>{
   assert.deepEqual(q.other,{key:"4",text:"234",checked:true});
   assert.equal(q.cursor,"other");
 });
+
+test("treats \"Type something else\" as an empty free-text row",()=>{
+  const rule="─".repeat(120);
+  const q=claudeQuestion([
+    rule,"  Ask · Practice run","",
+    "  │ The practice run is ready. Have you run it?",
+    "    1. I ran it (Recommended)","       I read the log.",
+    "    2. Later","       The task stays open.",
+    "  ❯ 3. Type something else","",
+    "  ↑/↓ to navigate · enter to submit · esc to cancel",
+  ].join("\n"));
+  assert.ok(q);
+  assert.deepEqual(q.options.map(o=>o.label),["I ran it (Recommended)","Later"]);
+  assert.deepEqual(q.other,{key:"3",text:"",checked:false});
+});

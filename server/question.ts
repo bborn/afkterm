@@ -26,7 +26,7 @@ const CHAT_ROW=/^\s*(❯)?\s*(?:(\d+)[.)]\s+)?Chat about this\s*$/;
 const SEPARATOR=/^\s*[─━]{8,}\s*$/;
 const TAB=/^([☐☒✔])\s+(.+)$/;
 const CHECKED=new Set(["✔","✓","x","X","☒","■","●"]);
-const FREE_TEXT_PLACEHOLDER=/^Type something\.?$/;
+const FREE_TEXT_PLACEHOLDER=/^Type something(?: else)?\.?$/;
 
 function tabsLine(line:string) {
   // Newer Claude Code titles a question "Ask · Reply to the customer" instead of drawing tabs.
