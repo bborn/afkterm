@@ -163,3 +163,24 @@ test("moves to an option preview before selecting it with notes",async()=>{
 test("refuses to answer a question that has changed",async()=>{
   await assert.rejects(answerQuestion(terminal([screen("multi-q1")],[]),"Which pet?",{op:"select",index:0}),/changed/);
 });
+
+test("reads a question with a notice below the key hints",()=>{
+  const rule="─".repeat(120);
+  const q=claudeQuestion([
+    rule," ☐ Browser","",
+    "│ Which Chrome should I use?","",
+    "❯ 1. Browser 2","     The other connected Chrome.",
+    "  2. Browser 1","     The one I'm already using.",
+    "  3. Type something.",rule,
+    "  4. Chat about this","",
+    "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    "  ⎿  1 action blocked by auto mode · /permissions to review",
+    "     │ Auto mode: [Unauthorized Access]",
+    "     │ Reads profiles the user didn't name.",
+    "                                                  Press Esc to see details",
+    "",rule.slice(0,110)+" Sales ─",
+  ].join("\n"));
+  assert.ok(q);
+  assert.deepEqual(q.options.map(o=>o.label),["Browser 2","Browser 1"]);
+  assert.deepEqual(q.other,{key:"3",text:"",checked:false});
+});

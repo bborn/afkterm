@@ -14,7 +14,18 @@ import { quickReplies } from "./replies";
 export function liveClaudeState(text:string) {
   const question=claudeQuestion(text);
   if(question)return {question,prompt:undefined,working:false,mode:claudeMode(text),menu:false};
-  return {prompt:liveClaudePrompt(text),working:claudeWorking(text),mode:claudeMode(text),menu:claudeMenu(text)};
+  const prompt=liveClaudePrompt(text);
+  if(prompt?.options.some(o=>/^Type something\.?$/.test(o.label)))logMissedQuestion(prompt.question,text);
+  return {prompt,working:claudeWorking(text),mode:claudeMode(text),menu:claudeMenu(text)};
+}
+
+// A numbered menu with "Type something." is an AskUserQuestion the parser missed. Log the
+// screen once per question, so the layout can be added to the tests.
+const missed=new Set<string>();
+function logMissedQuestion(question:string,text:string) {
+  if(missed.has(question))return;
+  missed.add(question);
+  console.log(`question: couldn't read Claude's question, showing it as a menu. Screen:\n${text.split("\n").slice(-40).join("\n")}`);
 }
 
 const registrySchema=z.object({pid:z.number().int().positive(),sessionId:z.string().uuid(),cwd:z.string().startsWith("/").max(4096),procStart:z.string()});

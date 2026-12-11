@@ -69,7 +69,8 @@ export function claudeQuestion(screen:string):Question|undefined {
   let end=last;
   while(end>=0 && (!lines[end].trim() || /^\s*[─━]{8,}(?:\s+\S.*?\s+[─━]+)?\s*$/.test(lines[end])))end--;
   let footer=-1;
-  for(let i=end;i>=0 && end-i<4;i--)if(/Enter to (?:select|confirm)/i.test(lines[i])){footer=i;break;}
+  // Notices (an action blocked by auto mode, say) can sit below them, so look a few lines further up.
+  for(let i=end;i>=0 && end-i<8;i--)if(/Enter to (?:select|confirm)/i.test(lines[i])){footer=i;break;}
   if(footer<0){
     // The review tab has no key hints: it ends with "1. Submit answers / 2. Cancel".
     const tail=lines.slice(Math.max(0,last-30),last+1).join("\n");
