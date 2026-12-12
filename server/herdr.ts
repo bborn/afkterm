@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { claudeViewFor, liveClaudeState, processStarted } from "./claude-session";
 import { screenText } from "./claude-view";
 import { agentView } from "./agents";
+import { sshClaudeView } from "./ssh-claude";
 import { claudeTitles } from "./titles";
 import { inputSkills } from "./input-skills";
 import { uploadPath } from "./uploads";
@@ -266,6 +267,10 @@ async function claudeView(t:Terminal,text:string,signal:AbortSignal) {
   if(agent!=="claude"){
     const process=pid && started?{pid,cwd:t.foreground?.cwd || t.cwd || "",started:Date.parse(`${started} GMT`) || 0}:null;
     return agentView(agent,process,t.address,text,t.status?.state==="working",signal,path=>transcripts.set(t.address,path));
+  }
+  if(pid && started && t.foreground?.name==="ssh"){
+    const view=await sshClaudeView(pid,t.foreground.argv,text,signal);
+    if(view)return view;
   }
   if(!pid || !started)return {source:"screen" as const,identity:t.address,messages:[],...liveClaudeState(text)};
   const view=await claudeViewFor({pid,tty:"",foreground:pid,group:pid,started,command:"claude"},text,signal,path=>transcripts.set(t.address,path));
