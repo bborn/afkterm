@@ -226,3 +226,56 @@ test("treats \"Type something else\" as an empty free-text row",()=>{
   assert.deepEqual(q.options.map(o=>o.label),["I ran it (Recommended)","Later"]);
   assert.deepEqual(q.other,{key:"3",text:"",checked:false});
 });
+
+test("reads a multi-pick question whose key hints offer space to toggle",()=>{
+  const rule="─".repeat(120);
+  const q=claudeQuestion([
+    rule,"  Ask · Sales push","",
+    "  │ Which of these should we run?",
+    "  ❯ 1. [ ] Holiday note","           A line on the site.",
+    "    2. [ ] Promo code","           A code for runners.",
+    "    3. [✔] Type something else",
+    "       Submit","",
+    "  ↑/↓ to navigate · space to toggle · esc to cancel",
+    rule.slice(0,110)+" Sales ─",
+  ].join("\n"));
+  assert.ok(q);
+  assert.equal(q.multiSelect,true);
+  assert.deepEqual(q.options.map(o=>[o.label,o.checked]),[["Holiday note",false],["Promo code",false]]);
+  assert.deepEqual(q.other,{key:"3",text:"",checked:true});
+  assert.equal(q.submit,"Submit");
+});
+
+test("reads the tab line of several questions in the newer layout",()=>{
+  const rule="─".repeat(120);
+  const q=claudeQuestion([
+    rule,"  Ask  Plan   Kit   No jargon   Submit","",
+    "  │ Approve the plan?",
+    "  ❯ 1. Approve plan (Recommended)","       Steps one at a time.",
+    "    2. Hold","       Ask again in a week.",
+    "    3. Type something else","",
+    "  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel",
+  ].join("\n"));
+  assert.ok(q);
+  assert.deepEqual(q.tabs.map(t=>t.label),["Plan","Kit","No jargon"]);
+  assert.equal(q.submitTab,true);
+  assert.equal(q.prompt,"Approve the plan?");
+});
+
+test("reads a question whose title Claude's status line drew over",()=>{
+  const q=claudeQuestion([
+    "  Ran 3 shell commands","",
+    "✻ Waiting for a (Example Co) asked how to add a profile. Post this reply?",
+    "  │ Kit is muted on this thread right now.",
+    "  │",
+    "  │ \"You can add it by hand.\"",
+    "  ❯ 1. Post it (Recommended)","       Posts under Kit's name.",
+    "    2. Hold","       Nothing posts.",
+    "    3. Type something else","",
+    "  ↑/↓ to navigate · enter to select · esc to cancel",
+  ].join("\n"));
+  assert.ok(q);
+  assert.equal(q.prompt,"Kit is muted on this thread right now.\n\n\"You can add it by hand.\"");
+  assert.deepEqual(q.options.map(o=>o.label),["Post it (Recommended)","Hold"]);
+  assert.deepEqual(q.other,{key:"3",text:"",checked:false});
+});

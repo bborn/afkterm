@@ -32,6 +32,9 @@ function tabsLine(line:string) {
   // Newer Claude Code titles a question "Ask · Reply to the customer" instead of drawing tabs.
   const ask=/^\s*Ask · (\S.*?)\s*$/.exec(line);
   if(ask)return [{mark:"☐",label:ask[1]}];
+  // With several questions: "Ask  Secrets   Alex kit   Submit". The current one is only shown in colour.
+  const several=/^\s*Ask\s{2,}(\S.*?)\s*$/.exec(line);
+  if(several)return several[1].split(/\s{2,}/).map(label=>({mark:label==="Submit"?"✔":"☐",label}));
   if(!/^\s*(?:←\s+)?[☐☒✔]\s+\S/.test(line))return undefined;
   const tokens=line.replace(/^\s*←\s*/,"").replace(/\s*→\s*$/,"").trim().split(/\s{2,}/);
   const tabs=tokens.map(t=>TAB.exec(t.trim()));
@@ -73,7 +76,7 @@ export function claudeQuestion(screen:string):Question|undefined {
   while(end>=0 && (!lines[end].trim() || /^\s*[─━]{8,}(?:\s+\S.*?\s+[─━]+)?\s*$/.test(lines[end])))end--;
   let footer=-1;
   // Notices (an action blocked by auto mode, say) can sit below them, so look a few lines further up.
-  for(let i=end;i>=0 && end-i<8;i--)if(/Enter to (?:select|confirm|submit)/i.test(lines[i])){footer=i;break;}
+  for(let i=end;i>=0 && end-i<8;i--)if(/Enter to (?:select|confirm|submit)|space to toggle/i.test(lines[i])){footer=i;break;}
   if(footer<0){
     // The review tab has no key hints: it ends with "1. Submit answers / 2. Cancel".
     const tail=lines.slice(Math.max(0,last-30),last+1).join("\n");
@@ -83,7 +86,16 @@ export function claudeQuestion(screen:string):Question|undefined {
   else if(!/Esc to cancel/i.test(lines.slice(footer,last+1).join(" ")))return undefined;
   let header=-1,tabs:ReturnType<typeof tabsLine>;
   for(let i=footer-1;i>=0 && footer-i<75;i--){tabs=tabsLine(lines[i]);if(tabs){header=i;break;}}
-  if(header<0 || !tabs)return undefined;
+  if(header<0 || !tabs){
+    // Claude's status line can draw over the title. The question is still there as a "│" block
+    // right above option 1, so start there.
+    const one=lines.slice(0,footer).findLastIndex(l=>/^\s*(?:❯\s*)?1[.)]\s+\S/.test(l));
+    if(one<0 || footer-one>60 || !/^\s*│/.test(lines[one-1] ?? ""))return undefined;
+    header=one-1;
+    while(header>0 && /^\s*│/.test(lines[header-1]))header--;
+    header--;
+    tabs=[];
+  }
   const editing=/ctrl\+g to edit/i.test(lines.slice(footer,last+1).join(" "));
   const questionTabs=tabs.filter(t=>!(t.mark==="✔" && t.label==="Submit")).map(t=>({label:t.label.slice(0,100),answered:t.mark!=="☐"}));
   const submitTab=questionTabs.length<tabs.length;
@@ -238,6 +250,18 @@ async function typeFreeText(t:QuestionTerminal,q:Question,text:string) {
   return settle(t,n=>!n || n.prompt!==q.prompt || !want || !!n.other?.text.replace(/\s+/g," ").includes(want),1500).catch(()=>q);
 }
 
+// Press an option's number. In the older layout that picks or ticks it; in the newer one
+// ("Ask · …") the number may only move the cursor there, so then press `key` as well.
+async function pressNumber(t:QuestionTerminal,q:Question,index:number,done:(n:Question)=>boolean,key:string) {
+  await t.type(q.options[index].key);
+  const after=await settle(t,n=>!n || n.prompt!==q.prompt || done(n) || n.cursor===`option:${index}`,700).catch(()=>undefined);
+  if(!after || after.prompt!==q.prompt || done(after))return;
+  // Give the older layout a moment to act on the number before pressing anything else.
+  await sleep(150);
+  const now=claudeQuestion(await t.read());
+  if(now?.prompt===q.prompt && now.cursor===`option:${index}` && !done(now))await t.type(key);
+}
+
 // Answer the question on screen. `prompt` guards against a tap meant for a question
 // that has since changed.
 export async function answerQuestion(t:QuestionTerminal,prompt:string,answer:QuestionAnswer):Promise<void> {
@@ -273,14 +297,14 @@ export async function answerQuestion(t:QuestionTerminal,prompt:string,answer:Que
     case "toggle":
       if(!q.multiSelect)throw new QuestionError("This question takes one answer.");
       q=await leaveFreeText(t,q);
-      return t.type(option(answer.index).key);
+      return pressNumber(t,q,answer.index,n=>n.options[answer.index]?.checked!==q!.options[answer.index].checked," ");
     case "select": {
       if(q.multiSelect)throw new QuestionError("This question takes several answers; use Submit.");
       const o=option(answer.index);
       const notes=answer.notes?.trim();
       if(q.preview===undefined && q.notes===undefined && !notes){
         q=await leaveFreeText(t,q);
-        return t.type(o.key);
+        return pressNumber(t,q,answer.index,()=>false,KEY.enter);
       }
       q=await moveTo(t,q,`option:${answer.index}`);
       if(notes!==undefined && q.notes && notes!==q.notes.text){
