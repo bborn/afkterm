@@ -31,7 +31,10 @@ from mlx_audio.audio_io import write
 model = load_model(model_path=os.environ.get("AFKTERM_TTS_MODEL", "mlx-community/Kokoro-82M-bf16"))
 def say(text, voice, speed):
     chunks = [np.asarray(r.audio) for r in model.generate(text=text, voice=voice or "af_heart", speed=speed or 1.0, lang_code="a", verbose=False)]
-    return np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
+    audio = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
+    # Kokoro peaks around -6 dBFS; bring the loudest point up to -1 dBFS so it's as loud as other audio.
+    peak = float(np.abs(audio).max()) if audio.size else 0.0
+    return audio * (0.89 / peak) if peak > 0.01 else audio
 say("Ready.", None, None)
 print(json.dumps({"ready": True}), file=out, flush=True)
 for line in sys.stdin:

@@ -11,6 +11,10 @@ import WebKit
 //   {type: "partial", text}         the words so far
 //   {type: "final", text}           after stop; "" if nothing was heard
 //   {type: "error", message}        listening ended with a problem
+//   {type: "released"}              after release: the recording session is off
+// release turns the recording session off now, before the page plays speech. While
+// it's on, playback goes through playAndRecord in measurement mode, which is quiet,
+// and turning it off partway through a reply makes the rest suddenly loud.
 // start can carry buzz: true for a small tap on the phone once it's recording.
 // Everything here runs on the main thread; audio and recognition callbacks hop back to it.
 final class SpeechBridge {
@@ -40,6 +44,7 @@ final class SpeechBridge {
         case "start": start(locale: body["locale"] as? String, buzz: body["buzz"] as? Bool ?? false)
         case "stop": stop()
         case "cancel": cancel()
+        case "release": release()
         default: break
         }
     }
@@ -188,6 +193,15 @@ final class SpeechBridge {
         }
         idle = off
         DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: off)
+    }
+
+    private func release() {
+        if request == nil {
+            idle?.cancel()
+            idle = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        send(["type": "released"])
     }
 
     private func stopAudio() {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { agentName, api, errorMessage, useStoredState, type ClaudeView } from "./api";
 import { activity, command, groupParts, heardNothing, newSpeech, speechParts, type Speech, type SpeechState, withHandsFreeNote } from "./speech-text";
 import { SpeechDetector } from "./speech-detector";
-import { listenNative, nativeSpeech } from "./native-speech";
+import { listenNative, nativeSpeech, releaseNativeAudio } from "./native-speech";
 import { answerPrompt, answerQuestion, describePrompt, describeQuestion, fullLabel, pendingPlan, plainLabel, promptDetails, questionDetails, questionHint, reviewAnswers, type Reply } from "./voice-answer";
 import type { Prompt, Question, QuestionAnswer } from "./api";
 
@@ -56,7 +56,9 @@ function phoneVoice() {
   const rank=(v:SpeechSynthesisVoice)=>(/premium/i.test(v.voiceURI+v.name)?0:/enhanced/i.test(v.voiceURI+v.name)?1:2)+(/^en[-_]US/i.test(v.lang)?0:.5);
   return voices.sort((a,b)=>rank(a)-rank(b))[0];
 }
-function speakOnPhone(text:string,signal:AbortSignal):Promise<void> {
+async function speakOnPhone(text:string,signal:AbortSignal):Promise<void> {
+  if(signal.aborted)return;
+  await releaseNativeAudio();
   return new Promise(resolve=>{
     if(signal.aborted)return resolve();
     const u=new SpeechSynthesisUtterance(text);
@@ -72,6 +74,7 @@ function speakOnPhone(text:string,signal:AbortSignal):Promise<void> {
 }
 async function play(data:ArrayBuffer,signal:AbortSignal) {
   if(!audio || signal.aborted)return;
+  await releaseNativeAudio();
   // The phone's recognition takes over the audio session while it listens, which
   // can leave the page's audio paused.
   await audio.resume().catch(()=>{});

@@ -23,7 +23,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         // Safari's tokens keep the page's checks happy; afkterm-ios lets it know it's in the app.
         config.applicationNameForUserAgent = "Mobile/15E148 Safari/604.1 afkterm-ios/1"
         let content = WKUserContentController()
-        content.addUserScript(WKUserScript(source: "window.afktermNative={version:1,speech:true,push:true};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        content.addUserScript(WKUserScript(source: "window.afktermNative={version:2,speech:true,push:true};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.add(MessageHandler { [weak self] body in self?.speech.receive(body) }, name: "afktermSpeech")
         content.add(MessageHandler { body in PushBridge.shared.receive(body) }, name: "afktermPush")
         config.userContentController = content

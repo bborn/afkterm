@@ -19,6 +19,22 @@ type Handler={postMessage(body:unknown):void};
 const handler=()=>(window as unknown as {webkit?:{messageHandlers?:{afktermSpeech?:Handler}}}).webkit?.messageHandlers?.afktermSpeech;
 export const nativeSpeech=()=>!!(window as unknown as {afktermNative?:{speech?:boolean}}).afktermNative?.speech && !!handler();
 
+// Turns the app's recording audio session off before speech plays. While it's on,
+// playback is quiet, and it used to turn off 8 seconds after listening stopped, so a
+// reply got loud partway through. Waits for the app to say it's done, briefly; apps
+// older than version 2 don't answer.
+export function releaseNativeAudio():Promise<void> {
+  const native=(window as unknown as {afktermNative?:{version?:number}}).afktermNative;
+  if(!nativeSpeech() || (native?.version ?? 1)<2)return Promise.resolve();
+  return new Promise(resolve=>{
+    const timer=setTimeout(done,300);
+    function on(e:globalThis.Event){if((e as CustomEvent).detail?.type==="released")done();}
+    function done(){clearTimeout(timer);window.removeEventListener("afkterm-speech",on);resolve();}
+    window.addEventListener("afkterm-speech",on);
+    handler()?.postMessage({action:"release"});
+  });
+}
+
 const join=(a:string,b:string)=>[a.trim(),b.trim()].filter(Boolean).join(" ");
 // Recognition sometimes starts its transcript over after a pause. A new partial much
 // shorter than the last one, and not its beginning, is a new stretch of speech.

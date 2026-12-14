@@ -59,7 +59,7 @@ cd ios && xcodegen generate && open Afkterm.xcodeproj
 
 ## How the page and the app talk
 
-The app sets `window.afktermNative = {version: 1, speech: true}` before the page
+The app sets `window.afktermNative = {version: 2, speech: true}` before the page
 loads and adds `afkterm-ios` to the user agent. Speech goes through the
 `afktermSpeech` message handler; see `Afkterm/App/SpeechBridge.swift` and
 `web/native-speech.ts`.
