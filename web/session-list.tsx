@@ -205,7 +205,6 @@ export function SessionList({host,app="iTerm2",moveTabs=false,data,error,refresh
     {(error || actionError || notify.error) && <p className="banner" role="alert">{actionError || error || notify.error}</p>}
     {data?.metadataError && <p className="banner banner-muted">{data.metadataError}</p>}
     <main className="list" aria-label="Tabs" ref={list} data-dragging={drag?"":undefined}>
-      {!q && <PacePanel />}
       {!data && !error && <p className="empty">Connecting to {app}…</p>}
       {data && !data.running && <p className="empty">{app} isn't running on this Mac.</p>}
       {data?.running && !shown && <p className="empty">{emptyText(q,view.filter,"No open tabs.")}</p>}
@@ -218,6 +217,7 @@ export function SessionList({host,app="iTerm2",moveTabs=false,data,error,refresh
             {...lift(section.key,s.tabIndex)} hold={canDrag && section.sessions.length>1?y=>pickUp(section.key,s.tabIndex,y):undefined} />)}
         </section>;
       })}
+      {!q && <PacePanel />}
       {data && <p className="list-footer">{data.sessions.length} sessions · {windows} {windows===1?"window":"windows"}{data.truncated?" · list truncated":""}</p>}
     </main>
     <Sheet open={menu} onClose={()=>setMenu(false)} actions={[

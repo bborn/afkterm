@@ -415,7 +415,7 @@ button.tool-summary.file-link { text-align: left; min-height: 20px; color: var(-
 .send-now kbd { font: inherit; font-size: 11.5px; color: #8e8e96; }
 
 /* Weekly pace (afkterm pace), above the tab list. */
-.pace { margin: 0 10px 8px; padding: 8px 12px; border-radius: 12px; background: var(--surface); font-size: 13px; }
+.pace { margin: 12px 10px 8px; padding: 8px 12px; border-radius: 12px; background: var(--surface); font-size: 13px; }
 .pace-header { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 32px; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 .pace-status { font-weight: 400; text-transform: none; letter-spacing: 0; }
 .pace-status[data-stale] { color: var(--needs); }

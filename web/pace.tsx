@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage, useStoredState, type PaceAccount, type PaceData } from "./api";
 
-// Weekly usage against even pace (`afkterm pace`), above the tab list. Folded, one
+// Weekly usage against even pace (`afkterm pace`), below the tab list. Folded, one
 // line per account; open, a chart of what's left over the week for each: 100% at the
 // start, 0 at reset. The dashed diagonal is even pace, so above it lasts the week.
 
