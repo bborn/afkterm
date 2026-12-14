@@ -1,3 +1,4 @@
+import { Linkify } from "./linkify";
 import { memo, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -81,7 +82,7 @@ const UserMessage=memo(function UserMessage({text,pending}:{text:string;pending?
   const links=useFileLinks();
   const {text:words,files}=splitAttachments(withoutHandsFreeNote(text));
   return <div className="user" data-pending={pending || undefined}>
-    {words && <div className="bubble">{words}</div>}
+    {words && <div className="bubble"><Linkify text={words} /></div>}
     {files.length>0 && <div className="tiles tiles-sent">{files.map((f,i)=>{
       const info=f.path?links?.info(f.path):undefined;
       return <AttachmentTile key={i} name={f.name} src={info?.url && kindOf(f.name)==="image"?info.url:undefined}
@@ -127,7 +128,7 @@ export function PromptCard({prompt,name,disabled,choose}:{prompt:Prompt;name:str
   return <div className="prompt" role="group" aria-label={`${name} is asking`}>
     <FoldButton fold={()=>setFolded(true)} />
     <div className="prompt-head">
-      <p className="prompt-question">{prompt.question || `${name} is asking`}</p>
+      <p className="prompt-question"><Linkify text={prompt.question || `${name} is asking`} /></p>
       <button type="button" className="prompt-toggle" onClick={()=>setDetails(!details)}>{details?"Hide":"Details"}</button>
     </div>
     {details && <pre className="prompt-details">{prompt.text}</pre>}

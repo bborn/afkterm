@@ -1,3 +1,4 @@
+import { Linkify } from "./linkify";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Question, QuestionAnswer } from "./api";
 
@@ -33,7 +34,7 @@ export function QuestionCard({question:q,disabled,answer}:{question:Question;dis
     </div>}
     {/* Like bb's QuestionForm: tabs and footer stay put, everything between them scrolls and nothing is clipped. */}
     <div className="question-body" ref={body}>
-    <p className="prompt-question">{q.prompt}</p>
+    <p className="prompt-question"><Linkify text={q.prompt} /></p>
 
     {q.review
       ?<div className="question-review">
