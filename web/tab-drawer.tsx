@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useKeptScroll } from "./kept-scroll";
 import type { Session } from "./api";
-import { Attention, GroupHeader, ListFilter, TabTitle, isFolded, subtitle, useListView, visibleSections } from "./session-list";
+import { Attention, GroupHeader, ListFilter, TabTitle, emptyText, isFolded, subtitle, useListView, visibleSections } from "./session-list";
 
 // The tab list as a drawer over the current session: swipe right to pull it in,
 // tap a tab to switch. `offset` is the drag position in px (null when not dragging).
@@ -15,7 +15,7 @@ export function TabDrawer({sessions,currentId,open,offset,width,select,close}:{
   useKeptScroll("drawer",scroller);
   const q=query.trim().toLowerCase();
   const view=useListView(sessions);
-  const sections=visibleSections(sessions,q,view.inbox);
+  const sections=visibleSections(sessions,q,view.filter);
   const x=offset ?? (open?width:0);
   if(x<=0 && !open)return null;
   const dragging=offset!==null;
@@ -38,7 +38,7 @@ export function TabDrawer({sessions,currentId,open,offset,width,select,close}:{
             </button>)}
           </section>;
         })}
-        {!sections.length && <p className="empty">{q?"No matching tabs.":view.inbox?"Nothing needs you right now.":"No tabs."}</p>}
+        {!sections.length && <p className="empty">{emptyText(q,view.filter,"No tabs.")}</p>}
       </div>
     </nav>
   </>;

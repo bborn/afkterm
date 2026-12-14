@@ -55,32 +55,31 @@ export function groupSections(sessions:Session[]):Section[] {
 export const matches=(s:Session,q:string)=>!q || [s.group?.name,s.tabName,s.name,s.cwd,s.profile].join(" ").toLowerCase().includes(q);
 
 // What the tab list shows, shared by the list and the tab drawer so both read the
-// same way: All or Needs you, and which groups are folded.
+// same way: All, Needs you or Done, and which groups are folded.
+export type ListFilterKind="all"|"blocked"|"done";
 export function useListView(all:Session[]) {
-  const [inbox,setInbox]=useStoredState("inbox",false);
+  const [stored,setFilter]=useStoredState<ListFilterKind>("list-filter","all");
   const [collapsed,setCollapsed]=useStoredState<Record<string,boolean>>("collapsed-groups",{});
   // Only Herdr reports which agents need you.
   const canInbox=all.some(s=>s.turn!==null);
-  return {inbox:inbox && canInbox,setInbox,canInbox,collapsed,setCollapsed,
-    waiting:all.filter(s=>s.attention).length,blocked:all.some(s=>s.attention==="blocked")};
+  const filter:ListFilterKind=canInbox && (stored==="blocked" || stored==="done")?stored:"all";
+  return {filter,inbox:filter!=="all",setFilter,canInbox,collapsed,setCollapsed,
+    blocked:all.filter(s=>s.attention==="blocked").length,done:all.filter(s=>s.attention==="done").length};
 }
 export type ListView=ReturnType<typeof useListView>;
 
-const urgency=(x:Session)=>x.attention==="blocked"?0:1;
-export function visibleSections(all:Session[],q:string,inbox:boolean):Section[] {
-  const sections=groupSections(all.filter(s=>matches(s,q) && (!inbox || s.attention)));
-  if(!inbox)return sections;
-  // In the inbox, what's waiting on you comes before what's only done, in each group and across them.
-  return sections.map(section=>({...section,sessions:[...section.sessions].sort((a,b)=>urgency(a)-urgency(b))}))
-    .sort((a,b)=>Math.min(...a.sessions.map(urgency))-Math.min(...b.sessions.map(urgency)));
+export function visibleSections(all:Session[],q:string,filter:ListFilterKind):Section[] {
+  return groupSections(all.filter(s=>matches(s,q) && (filter==="all" || s.attention===filter)));
 }
+export const emptyText=(q:string,filter:ListFilterKind,none:string)=>q?"No matching tabs.":filter==="blocked"?"Nothing needs you right now.":filter==="done"?"Nothing has finished since you last looked.":none;
 export const isFolded=(view:ListView,section:Section,q:string)=>!q && !view.inbox && (view.collapsed[section.key] ?? section.group?.collapsed ?? false);
 
 export function ListFilter({view}:{view:ListView}) {
   if(!view.canInbox)return null;
   return <div className="list-filter" role="tablist" aria-label="Show">
-    <button type="button" role="tab" aria-selected={!view.inbox} onClick={()=>view.setInbox(false)}>All</button>
-    <button type="button" role="tab" aria-selected={view.inbox} onClick={()=>view.setInbox(true)}>Needs you{view.waiting?<span className="list-filter-count" data-kind={view.blocked?"blocked":"done"}>{view.waiting}</span>:null}</button>
+    <button type="button" role="tab" aria-selected={view.filter==="all"} onClick={()=>view.setFilter("all")}>All</button>
+    <button type="button" role="tab" aria-selected={view.filter==="blocked"} onClick={()=>view.setFilter("blocked")}>Needs you{view.blocked?<span className="list-filter-count" data-kind="blocked">{view.blocked}</span>:null}</button>
+    <button type="button" role="tab" aria-selected={view.filter==="done"} onClick={()=>view.setFilter("done")}>Done{view.done?<span className="list-filter-count" data-kind="done">{view.done}</span>:null}</button>
   </div>;
 }
 
@@ -126,7 +125,7 @@ export function SessionList({host,app="iTerm2",moveTabs=false,data,error,refresh
 
   const q=query.trim().toLowerCase();
   const view=useListView(data?.sessions || []);
-  const sections=visibleSections(data?.sessions || [],q,view.inbox).map(section=>pending?.key!==section.key?section
+  const sections=visibleSections(data?.sessions || [],q,view.filter).map(section=>pending?.key!==section.key?section
     :{...section,sessions:[...section.sessions].sort((a,b)=>rank(pending.ids,a.id)-rank(pending.ids,b.id))});
   const shown=sections.reduce((n,s)=>n+s.sessions.length,0);
   const canDrag=moveTabs && !q && !view.inbox;
@@ -209,7 +208,7 @@ export function SessionList({host,app="iTerm2",moveTabs=false,data,error,refresh
       {!q && <PacePanel />}
       {!data && !error && <p className="empty">Connecting to {app}…</p>}
       {data && !data.running && <p className="empty">{app} isn't running on this Mac.</p>}
-      {data?.running && !shown && <p className="empty">{q?"No matching tabs.":view.inbox?"Nothing needs you right now.":"No open tabs."}</p>}
+      {data?.running && !shown && <p className="empty">{emptyText(q,view.filter,"No open tabs.")}</p>}
       {sections.map((section,i)=>{
         const folded=isFolded(view,section,q);
         return <section key={`${section.key}:${i}`}>
