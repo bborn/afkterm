@@ -60,10 +60,14 @@ export type ListFilterKind="all"|"blocked"|"done";
 export function useListView(all:Session[]) {
   const [stored,setFilter]=useStoredState<ListFilterKind>("list-filter","all");
   const [collapsed,setCollapsed]=useStoredState<Record<string,boolean>>("collapsed-groups",{});
+  // Needs you and Done fold separately and start open, so folding in All hides nothing there.
+  const [filteredFolds,setFilteredFolds]=useStoredState<Record<string,boolean>>("collapsed-groups-filtered",{});
   // Only Herdr reports which agents need you.
   const canInbox=all.some(s=>s.turn!==null);
   const filter:ListFilterKind=canInbox && (stored==="blocked" || stored==="done")?stored:"all";
-  return {filter,inbox:filter!=="all",setFilter,canInbox,collapsed,setCollapsed,
+  const folded=(section:Section)=>filter==="all"?collapsed[section.key] ?? section.group?.collapsed ?? false:filteredFolds[`${filter}:${section.key}`] ?? false;
+  const setFolded=(section:Section,value:boolean)=>filter==="all"?setCollapsed({...collapsed,[section.key]:value}):setFilteredFolds({...filteredFolds,[`${filter}:${section.key}`]:value});
+  return {filter,inbox:filter!=="all",setFilter,canInbox,folded,setFolded,
     blocked:all.filter(s=>s.attention==="blocked").length,done:all.filter(s=>s.attention==="done").length};
 }
 export type ListView=ReturnType<typeof useListView>;
@@ -72,7 +76,7 @@ export function visibleSections(all:Session[],q:string,filter:ListFilterKind):Se
   return groupSections(all.filter(s=>matches(s,q) && (filter==="all" || s.attention===filter)));
 }
 export const emptyText=(q:string,filter:ListFilterKind,none:string)=>q?"No matching tabs.":filter==="blocked"?"Nothing needs you right now.":filter==="done"?"Nothing has finished since you last looked.":none;
-export const isFolded=(view:ListView,section:Section,q:string)=>!q && !view.inbox && (view.collapsed[section.key] ?? section.group?.collapsed ?? false);
+export const isFolded=(view:ListView,section:Section,q:string)=>!q && view.folded(section);
 
 export function ListFilter({view}:{view:ListView}) {
   if(!view.canInbox)return null;
@@ -87,7 +91,7 @@ export function GroupHeader({view,section,folded}:{view:ListView;section:Section
   if(!section.group)return null;
   const g=groupAttention(section.sessions);
   return <button type="button" className="group" style={{background:section.group.color,color:ink(section.group.color)}} aria-expanded={!folded}
-    onClick={()=>{if(!view.inbox)view.setCollapsed({...view.collapsed,[section.key]:!folded});}}>
+    onClick={()=>view.setFolded(section,!folded)}>
     <span>{section.group.name || "Unnamed group"}</span>
     <span className="group-end">
       {g && <span className="group-attention" data-kind={g.kind}>{g.count}</span>}
