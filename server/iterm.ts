@@ -9,6 +9,7 @@ import { readSavedGroups } from "./saved-layout";
 import { ItermApi, tabSessions } from "./iterm-api";
 import { uploadPath } from "./uploads";
 import { answerQuestion } from "./question";
+import { bracketed, pasteAndSubmit } from "./paste";
 import { actionResult, inputOptionsSchema, listSchema, previewSchema, type Action, type ClaudeSend, type Key, type Session, type SessionList } from "./contract";
 
 // The operations the web app can perform against iTerm2 on this Mac.
@@ -191,5 +192,6 @@ export async function sendClaude(sessionId:string,input:ClaudeSend,signal:AbortS
   const text=[input.text,...paths.map(path=>`Attached file: ${path}`)].filter(Boolean).join("\n");
   if(!text || text.length>16000)throw Error("Message must contain between 1 and 16,000 characters.");
   // Send now is ctrl+enter, in the form Claude reads it (kitty keyboard).
-  return type(sessionId,`\x1b[200~${text}\x1b[201~${input.now?"\x1b[13;5u":"\r"}`,signal);
+  await pasteAndSubmit(()=>type(sessionId,bracketed(text),signal),()=>type(sessionId,input.now?"\x1b[13;5u":"\r",signal));
+  return {sessionId};
 }

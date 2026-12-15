@@ -14,6 +14,7 @@ import { uploadPath } from "./uploads";
 import { answerQuestion } from "./question";
 import { Hc, HcError, hcSocket, watchOutput } from "./hc";
 import { envVar } from "./config";
+import { bracketed, pasteAndSubmit } from "./paste";
 import { inputOptionsSchema, listSchema, previewSchema, type Action, type ClaudeSend, type Agent, type Key, type Session, type SessionList } from "./contract";
 
 // The same operations as ./iterm, against the Herdr desktop app. Terminals, screens
@@ -443,12 +444,9 @@ export async function sendClaude(sessionId:string,input:ClaudeSend,signal:AbortS
   }
   const text=[input.text,...paths.map(path=>`Attached file: ${path}`)].filter(Boolean).join("\n");
   if(!text || text.length>16000)throw Error("Message must contain between 1 and 16,000 characters.");
-  if(agent==="claude" && input.now){
-    await hc.type(sessionId,`\x1b[200~${text}\x1b[201~`);
-    await new Promise(r=>setTimeout(r,PASTE_SETTLE));
-    await hc.call("terminal.keys",{terminal:sessionId,keys:["ctrl+enter"]});
+  if(agent==="claude"){
+    await pasteAndSubmit(()=>hc.type(sessionId,bracketed(text)),()=>hc.call("terminal.keys",{terminal:sessionId,keys:[input.now?"ctrl+enter":"enter"]}));
   }
-  else if(agent==="claude")await hc.type(sessionId,`\x1b[200~${text}\x1b[201~\r`);
   else {
     // Codex and Antigravity can take an Enter that arrives with the paste as a new
     // line, so give them a moment to finish the paste first.
