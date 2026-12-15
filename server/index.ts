@@ -69,7 +69,8 @@ const json=async<T>(req:IncomingMessage,schema:z.ZodType<T>)=>{
   return parsed.data;
 };
 
-export function createApp({backend,auth,staticDir,voice=whisper,speaker=kokoro,files:fileAccess=fileRules(),push,pace}:{backend:Backend;auth:AuthConfig;staticDir:string;voice?:Transcriber;speaker?:Speaker;files?:FileRules;push?:Push;pace?:Pace}) {
+export const LIVE_BEAT_MS=8000;
+export function createApp({backend,auth,staticDir,voice=whisper,speaker=kokoro,files:fileAccess=fileRules(),push,pace,beatMs=LIVE_BEAT_MS}:{backend:Backend;auth:AuthConfig;staticDir:string;voice?:Transcriber;speaker?:Speaker;files?:FileRules;push?:Push;pace?:Pace;beatMs?:number}) {
   const live=new LiveSessions((id,signal)=>backend.preview(id,signal),{quick:backend.quickPreview?(id,signal)=>backend.quickPreview!(id,signal):undefined,watchPath:id=>backend.transcriptPath?.(id),onChange:backend.onScreenUpdate?(id,changed)=>backend.onScreenUpdate!(id,changed):undefined});
   const lifecycle=new AbortController();
   const signal=(req:IncomingMessage)=>{
@@ -221,7 +222,8 @@ export function createApp({backend,auth,staticDir,voice=whisper,speaker=kokoro,f
       let alive=true;
       const ping=setInterval(()=>{if(!alive){ws.terminate();return;}alive=false;ws.ping();},20000);
       ws.on("pong",()=>{alive=true;});
-      ws.on("close",()=>{clearInterval(ping);unsubscribe();});
+      const beat=setInterval(()=>{if(ws.readyState===ws.OPEN)ws.send(JSON.stringify({type:"beat",at:Date.now()}));},beatMs);
+      ws.on("close",()=>{clearInterval(ping);clearInterval(beat);unsubscribe();});
       ws.on("error",()=>ws.terminate());
     });
   });

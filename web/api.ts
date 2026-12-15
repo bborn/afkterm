@@ -130,6 +130,8 @@ export function useSessions(interval=4000) {
 
 // A live view of one session: the server pushes a new preview whenever the
 // screen or Claude transcript changes. Reconnects after drops and app switches.
+// Longer than two of the Mac's beats (see LIVE_BEAT_MS in server/index.ts).
+const LIVE_SILENCE_MS=20000;
 export function useLiveSession(sessionId:string) {
   const visible=useVisible();
   const [preview,setPreview]=useState<Preview|null>(()=>cached<Preview>(`preview:${sessionId}`));
@@ -140,13 +142,15 @@ export function useLiveSession(sessionId:string) {
   const lastLive=useRef(0);
   useEffect(()=>{
     if(!visible)return;
-    let socket:WebSocket|null=null,timer:ReturnType<typeof setTimeout>|undefined,stopped=false;
+    let socket:WebSocket|null=null,timer:ReturnType<typeof setTimeout>|undefined,stopped=false,heard=0,beats=false;
     const connect=()=>{
       socket=new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}/api/live?session=${encodeURIComponent(sessionId)}&key=${encodeURIComponent(deviceKey())}`);
-      socket.onopen=()=>{retry.current=0;setConnected(true);};
+      socket.onopen=()=>{retry.current=0;heard=Date.now();beats=false;setConnected(true);};
       socket.onmessage=event=>{
-        lastLive.current=Date.now();
         const message=JSON.parse(event.data) as LiveMessage;
+        heard=Date.now();
+        if(message.type==="beat"){beats=true;return;}
+        lastLive.current=heard;
         if(message.type==="preview"){setPreview(message.preview);setError("");remember(`preview:${sessionId}`,message.preview);}
         else setError(message.message);
         setUpdatedAt(message.at);
@@ -159,7 +163,15 @@ export function useLiveSession(sessionId:string) {
       };
     };
     connect();
-    return ()=>{stopped=true;clearTimeout(timer);socket?.close();setConnected(false);};
+    // The Mac sends something every few seconds. A phone that goes through a tunnel or
+    // changes network can be left holding a connection that is dead but not closed,
+    // and nothing reaches the page until it times out minutes later. Silence for
+    // this long means start over.
+    const watchdog=setInterval(()=>{
+      // A Mac that doesn't send beats yet is only quiet, not gone.
+      if(beats && socket?.readyState===WebSocket.OPEN && Date.now()-heard>LIVE_SILENCE_MS)socket.close();
+    },4000);
+    return ()=>{stopped=true;clearTimeout(timer);clearInterval(watchdog);socket?.close();setConnected(false);};
   },[sessionId,visible]);
   // Reads the session over a plain request, for when the live connection has gone quiet.
   const refresh=useCallback(async()=>{

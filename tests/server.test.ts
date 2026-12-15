@@ -263,3 +263,21 @@ test("a change to the conversation shows from the quick read while the full read
   off();
   assert.equal(got.length,3);
 });
+
+test("the live socket sends a beat when nothing changes, so a page can tell quiet from dead",async()=>{
+  const f=fakeBackend();
+  const dir=await mkdtemp(join(tmpdir(),"afkterm-static-"));
+  await writeFile(join(dir,"index.html"),"<h1>app</h1>");
+  const {server}=createApp({backend:f.backend,auth:{...auth,key:KEY},staticDir:dir,beatMs:40});
+  await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));
+  const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const ws=new WebSocket(`${base.replace("http","ws")}/api/live?session=abc&key=${KEY}`,{headers:{"tailscale-user-login":login,origin:base}});
+    const types:string[]=[];
+    ws.on("message",data=>types.push(JSON.parse(String(data)).type));
+    await new Promise(r=>ws.on("open",r));
+    for(let i=0;i<100 && types.filter(t=>t==="beat").length<2;i++)await new Promise(r=>setTimeout(r,20));
+    assert.ok(types.filter(t=>t==="beat").length>=2);
+    ws.close();
+  } finally {server.closeAllConnections();await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});}
+});

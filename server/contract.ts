@@ -121,7 +121,10 @@ export type ClaudeSend=z.infer<typeof claudeSendSchema>;
 // Messages pushed over the live socket for the session a client is viewing.
 export type LiveMessage =
   | { type: "preview"; preview: Preview; at: number }
-  | { type: "error"; message: string; at: number };
+  | { type: "error"; message: string; at: number }
+  // Sent every few seconds whether or not anything changed, so a page can tell a quiet
+  // session from a connection that has died without closing.
+  | { type: "beat"; at: number };
 
 // Files Claude mentions, as the phone may see them (see server/files.ts).
 export type FileType = "image" | "text" | "markdown" | "pdf" | "video" | "audio" | "other";
