@@ -243,3 +243,23 @@ test("moves the old ~/.iterm-web folder over once and links the old path",async(
     assert.equal(migrateLegacyHome(legacy,current),false);
   } finally {await rm(dir,{recursive:true,force:true});}
 });
+
+test("a change to the conversation shows from the quick read while the full read is still waiting",async()=>{
+  let release!:()=>void;const slow=new Promise<void>(r=>{release=r;});
+  let slowRead=false;
+  const msg=(text:string)=>({source:"transcript" as const,identity:"x",messages:[{id:"m",role:"assistant" as const,text}],working:false,menu:false});
+  const live=new LiveSessions(async()=>{if(slowRead)await slow;return {text:"history",truncated:false,claude:msg(slowRead?"new":"old")} as any;},
+    {active:60000,idle:60000,quick:async()=>({text:"screen",truncated:false,claude:msg("new")} as any)});
+  const got:{text:string;reply:string}[]=[];
+  const off=live.subscribe("s",{send:m=>{const p=JSON.parse(m).preview;got.push({text:p.text,reply:p.claude.messages[0].text});}});
+  for(let i=0;i<50 && got.length<2;i++)await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(got.at(-1),{text:"history",reply:"old"});
+  slowRead=true;live.poke("s");
+  for(let i=0;i<50 && got.length<3;i++)await new Promise(r=>setTimeout(r,10));
+  // The new reply arrives with the history from before, without waiting for the full read.
+  assert.deepEqual(got.at(-1),{text:"history",reply:"new"});
+  release();
+  await new Promise(r=>setTimeout(r,30));
+  off();
+  assert.equal(got.length,3);
+});

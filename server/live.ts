@@ -21,6 +21,8 @@ interface Watch {
   running:boolean; again:boolean; controller:AbortController; changedAt:number; working:boolean;
   file?:{path:string;watcher:FSWatcher}; debounce?:ReturnType<typeof setTimeout>;
   readAt:number; dueAt?:number; unlisten?:()=>void;
+  // The last full read, and whether the next read follows a change that is worth showing before it finishes.
+  full?:Preview; fast:boolean;
 }
 
 // One polling loop per watched session, shared by every client viewing it.
@@ -40,7 +42,7 @@ export class LiveSessions {
   subscribe(sessionId:string,client:Client):()=>void {
     let watch=this.watches.get(sessionId);
     if(!watch){
-      watch={clients:new Set(),running:false,again:false,controller:new AbortController(),changedAt:Date.now(),working:false,readAt:0};
+      watch={clients:new Set(),running:false,again:false,controller:new AbortController(),changedAt:Date.now(),working:false,readAt:0,fast:false};
       this.watches.set(sessionId,watch);
       try {watch.unlisten=this.options.onChange?.(sessionId,()=>this.changed(sessionId));} catch { /* Polling still works. */ }
     }
@@ -61,7 +63,7 @@ export class LiveSessions {
   poke(sessionId:string) {
     const watch=this.watches.get(sessionId);
     if(!watch)return;
-    watch.changedAt=Date.now();
+    watch.changedAt=Date.now();watch.fast=true;
     if(watch.running){watch.again=true;return;}
     clearTimeout(watch.timer);watch.timer=undefined;
     void this.tick(sessionId);
@@ -71,7 +73,7 @@ export class LiveSessions {
   private changed(sessionId:string) {
     const watch=this.watches.get(sessionId);
     if(!watch)return;
-    watch.changedAt=Date.now();
+    watch.changedAt=Date.now();watch.fast=true;
     if(watch.running){watch.again=true;return;}
     const wait=Math.max(0,watch.readAt+this.minGap-Date.now());
     if(watch.timer && watch.dueAt!==undefined && watch.dueAt<=Date.now()+wait)return;
@@ -87,8 +89,22 @@ export class LiveSessions {
     watch.running=true;watch.timer=undefined;
     let message:LiveMessage;
     const quick=!watch.readAt?this.options.quick:undefined;
+    const fast=watch.fast && !!watch.full && !quick && !!this.options.quick;
+    watch.fast=false;
+    // The conversation changed, so show it first from the screen alone (about a
+    // millisecond to read). The full read can wait seconds for the terminal's history,
+    // and a reply that's ready shouldn't wait for that.
+    if(fast){
+      try {
+        const screen=await this.options.quick!(sessionId,AbortSignal.any([watch.controller.signal,AbortSignal.timeout(5000)]));
+        if(this.watches.get(sessionId)!==watch)return;
+        watch.working=!!screen.claude?.working;
+        this.publish(watch,{type:"preview",preview:{...watch.full!,claude:screen.claude},at:Date.now()});
+      } catch { /* The full read comes next either way. */ }
+    }
     try {
       const preview=await (quick ?? this.read)(sessionId,AbortSignal.any([watch.controller.signal,AbortSignal.timeout(15000)]));
+      if(!quick)watch.full=preview;
       watch.working=!!preview.claude?.working;
       message={type:"preview",preview,at:Date.now()};
     } catch(error) {
@@ -98,19 +114,23 @@ export class LiveSessions {
     if(this.watches.get(sessionId)!==watch)return;
     // A failed quick read isn't worth showing; the full read comes next either way.
     if(quick && message.type==="error"){this.schedule(sessionId,watch,0);return;}
-    // Compare without the timestamp so unchanged screens are not re-sent.
-    const {at:_,...body}=message;
-    const key=JSON.stringify(body);
-    if(key!==watch.lastKey){
-      watch.lastKey=key;watch.changedAt=Date.now();
-      watch.last=JSON.stringify(message);
-      for(const client of watch.clients)client.send(watch.last);
-    }
+    this.publish(watch,message);
     this.followFile(sessionId,watch);
     const busy=watch.working || Date.now()-watch.changedAt<this.quietAfter;
     const delay=quick?0:watch.again?this.minGap:busy?this.active:this.idle;
     watch.again=false;
     this.schedule(sessionId,watch,delay);
+  }
+
+  // Clients only receive a message when the screen or conversation changed:
+  // compared without the timestamp, so unchanged screens are not re-sent.
+  private publish(watch:Watch,message:LiveMessage) {
+    const {at:_,...body}=message;
+    const key=JSON.stringify(body);
+    if(key===watch.lastKey)return;
+    watch.lastKey=key;watch.changedAt=Date.now();
+    watch.last=JSON.stringify(message);
+    for(const client of watch.clients)client.send(watch.last);
   }
 
   private schedule(sessionId:string,watch:Watch,delay:number) {
