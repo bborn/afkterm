@@ -281,3 +281,12 @@ test("the live socket sends a beat when nothing changes, so a page can tell quie
     ws.close();
   } finally {server.closeAllConnections();await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});}
 });
+
+test("the warm-up request also keeps the Mac's voice loaded",async()=>{
+  let warmed=0;
+  const f=fakeBackend();const app=await start(f.backend,undefined,{available:()=>true,speak:async()=>Buffer.alloc(0),warm:()=>{warmed++;}});
+  try {
+    assert.equal((await fetch(`${app.base}/api/voice-warm`,{method:"POST",headers})).status,200);
+    assert.equal(warmed,1);
+  } finally {await app.close();}
+});

@@ -119,7 +119,7 @@ export function createApp({backend,auth,staticDir,voice=whisper,speaker=kokoro,f
       if(!voice.available())throw new HttpError(501,"Voice input isn't set up on your Mac. Run `brew install whisper-cpp ffmpeg` and download a model.");
       return send(200,{text:await voice.transcribe(await body(req,MAX_AUDIO_BYTES),signal(req))});
     }
-    if(path==="/api/voice-warm" && method==="POST"){voice.warm?.();return send(200,{});}
+    if(path==="/api/voice-warm" && method==="POST"){voice.warm?.();speaker.warm?.();return send(200,{});}
     if(path==="/api/speak" && method==="POST"){
       if(!speaker.available())throw new HttpError(501,"The Mac's voice isn't set up.");
       const {text}=await json(req,z.object({text:z.string().min(1).max(MAX_SPEECH_CHARS)}));

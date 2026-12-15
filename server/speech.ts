@@ -47,7 +47,7 @@ for line in sys.stdin:
         print(json.dumps({"id": req.get("id") if isinstance(req, dict) else None, "error": str(e)[:300]}), file=out, flush=True)
 `;
 
-export interface Speaker { available():boolean; speak(text:string,signal:AbortSignal):Promise<Buffer>; }
+export interface Speaker { available():boolean; speak(text:string,signal:AbortSignal):Promise<Buffer>; warm?():void; }
 
 type Waiter={resolve:(ok:boolean)=>void;reject:(e:Error)=>void};
 let worker:{child:ChildProcess;ready:Promise<void>;waiting:Map<string,Waiter>}|null=null;
@@ -100,6 +100,15 @@ async function synthesize(text:string,dir:string,signal:AbortSignal) {
 }
 
 export const kokoro:Speaker={
+  // Keeps the voice loaded: it stops after ten idle minutes, and starting it again takes
+  // about 5 seconds, which a reply after a long job would otherwise wait out.
+  warm() {
+    if(!kokoro.available())return;
+    clearTimeout(idle);
+    worker??=start();
+    worker.ready.catch(()=>{});
+    idle=setTimeout(stop,IDLE);
+  },
   available:()=>process.platform==="darwin" && existsSync(python()) && existsSync(join(venv(),"lib")) && !/^(?:0|off|false|no)$/i.test(envVar("TTS") || ""),
   speak(text,signal) {
     // One at a time: the model isn't shared between requests.

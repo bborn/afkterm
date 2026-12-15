@@ -260,8 +260,9 @@ class Loop {
       if(now-this.waitingSince>90000)this.waitingSince=0;
       else if(now-this.waitingSince>=5000 && now-this.lastRefresh>=5000){this.lastRefresh=now;this.log("refresh");void this.hooks.refresh().catch(()=>{});}
     }
-    const working=!!view?.working && !view.prompt && !view.question;
-    const doing=working?activity(view?.messages ?? []):"";
+    // Waiting on an answer counts as working even when the screen doesn't show it.
+    const working=(!!view?.working || this.waitingSince>0) && !view?.prompt && !view?.question;
+    const doing=working && view?.working?activity(view?.messages ?? []):"";
     if(doing!==this.doing){this.doing=doing;this.hooks.show({doing});}
     if(!working || this.speaking || this.talking){this.quietSince=now;return;}
     const quiet=now-this.quietSince;
@@ -447,6 +448,8 @@ class Loop {
     this.log(`sent busy=${busy} now=${now}`);
     sentSound();
     this.waitingSince=this.sentAt=Date.now();
+    // The Mac's voice may have gone to sleep during a long job; wake it while Claude works.
+    void api.warmVoice();
     // While Claude is busy a message waits its turn, so it isn't in the conversation yet.
     if(!busy)void this.confirm(text,before);
     if(now)this.hooks.show({note:`Sent now. ${this.agent} will take it right away.`});
