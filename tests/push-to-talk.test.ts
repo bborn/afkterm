@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CANCEL_PX, HOLD_MS, pressEnd, slideCancels } from "../web/push-to-talk";
-import { startedOver } from "../web/native-speech";
+import { pauseAfter, startedOver } from "../web/native-speech";
 
 const press={at:1000,x:300,y:600};
 
@@ -36,4 +36,13 @@ test("spots recognition starting its transcript over after a pause",()=>{
   assert.equal(startedOver(last,"so the plan"),false);          // a revision of the start
   assert.equal(startedOver(last,last+" today"),false);           // still growing
   assert.equal(startedOver("short one","x"),false);              // too short to tell
+});
+
+test("a finished sentence ends sooner than a phrase left hanging",()=>{
+  assert.equal(pauseAfter("Fix the login form."),800);
+  assert.equal(pauseAfter("Can you check the tests?"),800);
+  assert.equal(pauseAfter('Say "ok."'),800);
+  assert.equal(pauseAfter("Fix the login form and then"),1300);
+  assert.equal(pauseAfter("Well, first"),1300);
+  assert.equal(pauseAfter("Fix the login form.",600),600);
 });

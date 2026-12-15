@@ -14,7 +14,10 @@ import type { Prompt, Question, QuestionAnswer } from "./api";
 // something (a question, a permission, a plan), it's read out with its options and
 // what you say back answers it.
 
-const SETTLE=1500;
+// How long a reply must hold still before it's read: long enough that Claude's next
+// words, a tool call or the end of its turn can arrive first. It was 1.5 seconds,
+// which was most of what the app itself added to the wait.
+const SETTLE=400;
 
 // iOS only lets a page make sound or speak after a tap, so this runs in the tap
 // that turns hands-free on.
@@ -56,7 +59,7 @@ function phoneVoice() {
   const rank=(v:SpeechSynthesisVoice)=>(/premium/i.test(v.voiceURI+v.name)?0:/enhanced/i.test(v.voiceURI+v.name)?1:2)+(/^en[-_]US/i.test(v.lang)?0:.5);
   return voices.sort((a,b)=>rank(a)-rank(b))[0];
 }
-async function speakOnPhone(text:string,signal:AbortSignal):Promise<void> {
+async function speakOnPhone(text:string,signal:AbortSignal,started?:()=>void):Promise<void> {
   if(signal.aborted)return;
   await releaseNativeAudio();
   return new Promise(resolve=>{
@@ -67,12 +70,12 @@ async function speakOnPhone(text:string,signal:AbortSignal):Promise<void> {
     const timer=setTimeout(done,text.split(/\s+/).length*600+4000);
     function done(){clearTimeout(timer);signal.removeEventListener("abort",abort);resolve();}
     function abort(){speechSynthesis.cancel();done();}
-    u.onend=done;u.onerror=done;
+    u.onend=done;u.onerror=done;u.onstart=()=>started?.();
     signal.addEventListener("abort",abort);
     speechSynthesis.speak(u);
   });
 }
-async function play(data:ArrayBuffer,signal:AbortSignal) {
+async function play(data:ArrayBuffer,signal:AbortSignal,started?:()=>void) {
   if(!audio || signal.aborted)return;
   await releaseNativeAudio();
   // The phone's recognition takes over the audio session while it listens, which
@@ -88,6 +91,7 @@ async function play(data:ArrayBuffer,signal:AbortSignal) {
     function abort(){try{source.stop();}catch{}done();}
     source.onended=done;
     signal.addEventListener("abort",abort);
+    started?.();
     source.start();
   });
 }
@@ -147,6 +151,9 @@ class Loop {
   // When you last sent something that nothing has answered yet, and when the
   // conversation was last read over a plain request.
   private waitingSince=0;
+  // For the log: when the last message went out, and when a reply was queued to be read.
+  private sentAt=0;
+  private queuedAt=0;
   private lastRefresh=0;
   constructor(private hooks:{
     send:(text:string,now?:boolean)=>Promise<void>;stop:()=>void;exit:()=>void;bargeIn:()=>boolean;show:(d:Partial<Display>)=>void;
@@ -236,7 +243,9 @@ class Loop {
     this.waitingSince=0;
     // A newer update replaces one that hasn't been read yet.
     this.queue=[...this.queue.filter(q=>q.final || !items.some(i=>!i.final)),...items];
-    for(const i of items)this.log(`${i.final?"reply":"update"} sentences=${i.sentences.length} talking=${this.talking}`);
+    const after=this.sentAt?` after=${Date.now()-this.sentAt}ms`:"";
+    this.sentAt=0;this.queuedAt=Date.now();
+    for(const i of items)this.log(`${i.final?"reply":"update"} sentences=${i.sentences.length} talking=${this.talking}${after}`);
     // Interrupt listening, unless you're in the middle of saying something.
     if(!this.talking)this.listening?.abort();
   }
@@ -327,13 +336,15 @@ class Loop {
       if(!fetched.has(i))fetched.set(i,api.speak(lines[i],signal).catch(e=>{this.log(`mac-voice-failed ${errorMessage(e).slice(0,60)}`);return null;}));
     };
     fetchLine(0);fetchLine(1);
+    // The first sound of a reply, timed from when it was ready to be read.
+    const started=()=>{if(this.queuedAt){this.log(`first-audio ${Date.now()-this.queuedAt}ms`);this.queuedAt=0;}};
     for(const [i,line] of lines.entries()){
       if(signal.aborted)break;
       this.hooks.show({phase:"speaking",sentence:line,before:i?lines[i-1]:"",note:""});
       fetchLine(i+1);fetchLine(i+2);
       const data=mac?await fetched.get(i):null;
-      if(data)await play(data,signal).catch(()=>speakOnPhone(line,signal));
-      else await speakOnPhone(line,signal);
+      if(data)await play(data,signal,started).catch(()=>speakOnPhone(line,signal,started));
+      else await speakOnPhone(line,signal,started);
     }
     if(offerMore)this.more=signal.aborted?[]:parts.slice(1);
     if(offerMore && this.more.length){
@@ -377,6 +388,7 @@ class Loop {
       const text=await listenNative({
         signal:controller.signal,
         onLevel:level=>this.hooks.show({level}),
+        onStep:(step,ms)=>this.log(`${step==="pause"?"end-of-speech after":"final in"} ${ms}ms`),
         onWords:words=>{
           if(!this.talking){this.talking=true;this.log("onset");}
           this.hooks.show({phase:"hearing",heard:words,note:""});
@@ -434,7 +446,7 @@ class Loop {
     await this.hooks.send(withHandsFreeNote(text),now);
     this.log(`sent busy=${busy} now=${now}`);
     sentSound();
-    this.waitingSince=Date.now();
+    this.waitingSince=this.sentAt=Date.now();
     // While Claude is busy a message waits its turn, so it isn't in the conversation yet.
     if(!busy)void this.confirm(text,before);
     if(now)this.hooks.show({note:`Sent now. ${this.agent} will take it right away.`});

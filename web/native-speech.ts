@@ -42,6 +42,11 @@ export const startedOver=(last:string,next:string)=>
   last.length>20 && next.length<last.length/2 && !last.toLowerCase().startsWith(next.toLowerCase().slice(0,12));
 // Restarts in a row with nothing heard before giving up (a mic that isn't working).
 const MAX_EMPTY_RESTARTS=3;
+// How long to wait after the last word before treating it as the end. A sentence that
+// ends with a full stop, a question mark or an exclamation mark can end sooner than a
+// phrase left hanging, where you may be thinking of what comes next.
+export const PAUSE_MS=1300, SENTENCE_PAUSE_MS=800;
+export const pauseAfter=(words:string,pauseMs=PAUSE_MS)=>/[.!?]["')\]]*$/.test(words.trim())?Math.min(pauseMs,SENTENCE_PAUSE_MS):pauseMs;
 // How long stop() waits for the last words before going with what it has.
 const STOP_WAIT_MS=4000;
 
@@ -51,14 +56,17 @@ let handsFreeListening=false;
 
 // One utterance for hands-free: listens until you pause, and resolves to what you
 // said, or null when nothing was said for `idleMs` or it was called off.
-export function listenNative({signal,pauseMs=1300,idleMs=30000,maxMs=60000,onWords,onLevel}:{
+export function listenNative({signal,pauseMs=PAUSE_MS,idleMs=30000,maxMs=60000,onWords,onLevel,onStep}:{
   signal:AbortSignal;pauseMs?:number;idleMs?:number;maxMs?:number;onWords:(text:string)=>void;onLevel:(level:number)=>void;
+  // For the log: "pause" when you stop talking, "final" when the last words are in.
+  onStep?:(step:"pause"|"final",ms:number)=>void;
 }):Promise<string|null> {
   return new Promise((resolve,reject)=>{
     if(signal.aborted)return resolve(null);
     handsFreeListening=true;
     let earlier="", current="", stopping=false, emptyRestarts=0;
     let pause:ReturnType<typeof setTimeout>|undefined, giveUp:ReturnType<typeof setTimeout>|undefined;
+    let lastWords=0, stoppedAt=0;
     const heard=()=>join(earlier,current);
     const idle=setTimeout(()=>{if(!heard())end(null,"cancel");},idleMs);
     const max=setTimeout(()=>finishUp(),maxMs);
@@ -74,7 +82,8 @@ export function listenNative({signal,pauseMs=1300,idleMs=30000,maxMs=60000,onWor
     // You paused: ask for the last words, and go with what's heard if they don't come.
     function finishUp() {
       if(stopping)return;
-      stopping=true;
+      stopping=true;stoppedAt=Date.now();
+      onStep?.("pause",stoppedAt-lastWords);
       handler()?.postMessage({action:"stop"});
       giveUp=setTimeout(()=>end(heard() || null,"cancel"),3000);
     }
@@ -88,12 +97,14 @@ export function listenNative({signal,pauseMs=1300,idleMs=30000,maxMs=60000,onWor
         current=d.text;
         if(heard()!==before){
           onWords(heard());
+          lastWords=Date.now();
           clearTimeout(pause);
-          if(heard())pause=setTimeout(finishUp,pauseMs);
+          if(heard())pause=setTimeout(finishUp,pauseAfter(heard(),pauseMs));
         }
       }
       else if(d.type==="final"){
         if(d.text.trim())current=d.text;
+        if(stopping)onStep?.("final",Date.now()-stoppedAt);
         if(heard())end(heard());
         else if(stopping)end(null);
         // Recognition stopped by itself before you said anything: listen again.
