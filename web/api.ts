@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PaceData } from "../server/pace";
 import type { Action, Agent, ClaudeSend, FileInfo, Folder, InputOptions, LiveMessage, Preview, SessionList, Upload } from "../server/contract";
 
@@ -137,6 +137,7 @@ export function useLiveSession(sessionId:string) {
   const [connected,setConnected]=useState(false);
   const [updatedAt,setUpdatedAt]=useState(0);
   const retry=useRef(0);
+  const lastLive=useRef(0);
   useEffect(()=>{
     if(!visible)return;
     let socket:WebSocket|null=null,timer:ReturnType<typeof setTimeout>|undefined,stopped=false;
@@ -144,6 +145,7 @@ export function useLiveSession(sessionId:string) {
       socket=new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}/api/live?session=${encodeURIComponent(sessionId)}&key=${encodeURIComponent(deviceKey())}`);
       socket.onopen=()=>{retry.current=0;setConnected(true);};
       socket.onmessage=event=>{
+        lastLive.current=Date.now();
         const message=JSON.parse(event.data) as LiveMessage;
         if(message.type==="preview"){setPreview(message.preview);setError("");remember(`preview:${sessionId}`,message.preview);}
         else setError(message.message);
@@ -159,7 +161,15 @@ export function useLiveSession(sessionId:string) {
     connect();
     return ()=>{stopped=true;clearTimeout(timer);socket?.close();setConnected(false);};
   },[sessionId,visible]);
-  return {preview,error,connected,updatedAt};
+  // Reads the session over a plain request, for when the live connection has gone quiet.
+  const refresh=useCallback(async()=>{
+    const started=Date.now();
+    const next=await api.preview(sessionId);
+    // Something newer came over the live connection while this was being read.
+    if(lastLive.current>started)return;
+    setPreview(next);setError("");remember(`preview:${sessionId}`,next);
+  },[sessionId]);
+  return {preview,error,connected,updatedAt,refresh};
 }
 
 export function useStoredState<T>(key:string,initial:T):[T,(value:T)=>void] {

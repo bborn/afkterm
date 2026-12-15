@@ -141,4 +141,13 @@ export function activity(messages:{role:string;name?:string;text:string;status?:
 // leaves it off when showing your message.
 export const HANDS_FREE_NOTE="(Hands-free: I'm listening, not reading. Reply in a few short sentences that read well aloud. Leave out file paths, code, commands and tables unless I ask for them.)";
 export const withHandsFreeNote=(text:string)=>`${text}\n\n${HANDS_FREE_NOTE}`;
+
+// Whether what you just said has reached Claude: a message of yours that wasn't in the
+// conversation before, with your words at its start. `before` is userIds() from before sending.
+export const userIds=(messages:{id:string;role:string}[])=>new Set(messages.filter(m=>m.role==="user").map(m=>m.id));
+const squash=(text:string)=>text.replace(/\s+/g," ").trim();
+export function reached(messages:{id:string;role:string;text:string}[],said:string,before:Set<string>):boolean {
+  const start=squash(said).slice(0,60);
+  return messages.some(m=>m.role==="user" && !before.has(m.id) && squash(m.text).startsWith(start));
+}
 export const withoutHandsFreeNote=(text:string)=>text.endsWith(HANDS_FREE_NOTE)?text.slice(0,-HANDS_FREE_NOTE.length).trimEnd():text;

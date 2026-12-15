@@ -22,7 +22,7 @@ const typing=()=>!!document.activeElement?.matches(FIELD);
 const dismissKeyboard=()=>{if(typing())(document.activeElement as HTMLElement).blur();};
 
 export function SessionView({sessionId,session,sessions,gone,back,open,refreshList}:{sessionId:string;session?:Session;sessions:Session[];gone:boolean;back:()=>void;open:(id:string)=>void;refreshList:()=>void}) {
-  const {preview,error,connected}=useLiveSession(sessionId);
+  const {preview,error,connected,refresh}=useLiveSession(sessionId);
   // Looking at a Herdr agent clears its "done" on every Herdr client, once per turn,
   // and only while this page is really in front of you.
   const turn=session?.turn ?? null;
@@ -212,7 +212,7 @@ export function SessionView({sessionId,session,sessions,gone,back,open,refreshLi
     </div>
     <TabDrawer sessions={sessions} currentId={sessionId} open={drawerOpen} offset={drawerX} width={drawerWidth}
       select={id=>{setDrawerOpen(false);open(id);}} close={()=>setDrawerOpen(false)} />
-    {handsFree && chat && <HandsFree view={claude} send={(text,now)=>sendClaude(text,[],now)} stop={()=>key("escape")} exit={()=>setHandsFree(false)}
+    {handsFree && chat && <HandsFree view={claude} send={(text,now)=>sendClaude(text,[],now)} stop={()=>key("escape")} exit={()=>setHandsFree(false)} submit={()=>key("enter")} refresh={refresh}
       answer={(prompt,answer)=>run({kind:"question",prompt,answer})}
       choose={(p,k)=>{setAnswered(p.text);return choose(p,k);}} />}
     <Sheet open={menu} onClose={()=>setMenu(false)} title={session?tabLabel(session):undefined} actions={menuActions} />

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { agentName, api, errorMessage, useStoredState, type ClaudeView } from "./api";
-import { activity, command, groupParts, heardNothing, newSpeech, speechParts, type Speech, type SpeechState, withHandsFreeNote } from "./speech-text";
+import { activity, command, groupParts, heardNothing, newSpeech, reached, speechParts, type Speech, type SpeechState, userIds, withHandsFreeNote } from "./speech-text";
 import { SpeechDetector } from "./speech-detector";
 import { listenNative, nativeSpeech, releaseNativeAudio } from "./native-speech";
 import { answerPrompt, answerQuestion, describePrompt, describeQuestion, fullLabel, pendingPlan, plainLabel, promptDetails, questionDetails, questionHint, reviewAnswers, type Reply } from "./voice-answer";
@@ -144,8 +144,14 @@ class Loop {
   private quietSince=Date.now();
   private lastStatus=0;
   private doing="";
+  // When you last sent something that nothing has answered yet, and when the
+  // conversation was last read over a plain request.
+  private waitingSince=0;
+  private lastRefresh=0;
   constructor(private hooks:{
     send:(text:string,now?:boolean)=>Promise<void>;stop:()=>void;exit:()=>void;bargeIn:()=>boolean;show:(d:Partial<Display>)=>void;
+    // Press Enter in Claude's box, and read the conversation again over a plain request.
+    submit:()=>void;refresh:()=>Promise<void>;
     answer:(prompt:string,answer:QuestionAnswer)=>Promise<boolean>;choose:(p:Prompt,key:string)=>Promise<boolean>;
   }){}
   private get agent(){return agentName(this.view?.agent);}
@@ -227,6 +233,7 @@ class Loop {
     }
     const items=newSpeech(this.view?.messages ?? [],reply(this.view)?.id ?? null,this.heard);
     if(!items.length)return;
+    this.waitingSince=0;
     // A newer update replaces one that hasn't been read yet.
     this.queue=[...this.queue.filter(q=>q.final || !items.some(i=>!i.final)),...items];
     for(const i of items)this.log(`${i.final?"reply":"update"} sentences=${i.sentences.length} talking=${this.talking}`);
@@ -237,6 +244,13 @@ class Loop {
   // and after a long quiet stretch say it out loud.
   private whileWorking() {
     const view=this.view, now=Date.now();
+    // The live connection to the Mac can go quiet without the phone noticing, most
+    // often when the signal drops. If nothing has come back after you sent something,
+    // ask for the conversation directly instead of waiting on it.
+    if(this.waitingSince){
+      if(now-this.waitingSince>90000)this.waitingSince=0;
+      else if(now-this.waitingSince>=5000 && now-this.lastRefresh>=5000){this.lastRefresh=now;this.log("refresh");void this.hooks.refresh().catch(()=>{});}
+    }
     const working=!!view?.working && !view.prompt && !view.question;
     const doing=working?activity(view?.messages ?? []):"";
     if(doing!==this.doing){this.doing=doing;this.hooks.show({doing});}
@@ -416,11 +430,39 @@ class Loop {
     // While Claude works, what you say steers it right away (Claude Code's "send now").
     // A single word could be a stray one from the room, so that waits its turn.
     const now=busy && text.trim().split(/\s+/).length>=2;
+    const before=userIds(this.view?.messages ?? []);
     await this.hooks.send(withHandsFreeNote(text),now);
     this.log(`sent busy=${busy} now=${now}`);
     sentSound();
+    this.waitingSince=Date.now();
+    // While Claude is busy a message waits its turn, so it isn't in the conversation yet.
+    if(!busy)void this.confirm(text,before);
     if(now)this.hooks.show({note:`Sent now. ${this.agent} will take it right away.`});
     else if(busy)this.hooks.show({note:`Sent. ${this.agent} will get to it when it finishes what it's doing.`});
+  }
+
+  // Makes sure what you said reached Claude. The message can land in Claude's box
+  // without being sent; Enter sends it. If it still hasn't gone through, you're told.
+  private async confirm(text:string,before:Set<string>) {
+    const there=()=>reached(this.view?.messages ?? [],text,before);
+    await this.until(there,1500);
+    if(there() || this.closed)return;
+    await this.hooks.refresh().catch(()=>{});
+    await this.until(there,300);
+    if(there() || this.closed)return;
+    this.log("resubmit");
+    this.hooks.submit();
+    await this.until(there,2000);
+    if(there() || this.closed){if(there())this.log("resubmit-worked");return;}
+    await this.hooks.refresh().catch(()=>{});
+    await this.until(there,800);
+    if(there() || this.closed || this.view?.working)return;
+    this.log("not-delivered");
+    this.waitingSince=0;
+    errorSound();
+    this.hooks.show({note:"That didn't go through. Say it again?"});
+    this.queue.push({id:`lost:${Date.now()}`,sentences:["That message didn't go through. Say it again."],final:false});
+    this.listening?.abort();
   }
 
   // "Stop": everything here goes quiet, Claude gets Escape, and you hear whether it took.
@@ -529,8 +571,8 @@ class Loop {
   }
 }
 
-export function HandsFree({view,send,stop,exit,answer,choose}:{
-  view:ClaudeView|undefined;send:(text:string,now?:boolean)=>Promise<void>;stop:()=>void;exit:()=>void;
+export function HandsFree({view,send,stop,exit,answer,choose,submit,refresh}:{
+  view:ClaudeView|undefined;send:(text:string,now?:boolean)=>Promise<void>;stop:()=>void;exit:()=>void;submit:()=>void;refresh:()=>Promise<void>;
   answer:(prompt:string,answer:QuestionAnswer)=>Promise<boolean>;choose:(p:Prompt,key:string)=>Promise<boolean>;
 }) {
   const name=agentName(view?.agent);
@@ -539,11 +581,12 @@ export function HandsFree({view,send,stop,exit,answer,choose}:{
   // Off by default: with the mic on, an iPhone without headphones plays speech
   // through the quiet earpiece. Fine in the car or with AirPods.
   const [talkOver,setTalkOver]=useStoredState("hands-free-talk-over",false);
-  const hooks=useRef({send,stop,exit,talkOver,answer,choose});hooks.current={send,stop,exit,talkOver,answer,choose};
+  const hooks=useRef({send,stop,exit,talkOver,answer,choose,submit,refresh});hooks.current={send,stop,exit,talkOver,answer,choose,submit,refresh};
   useEffect(()=>{
     const l=new Loop({
       send:(t,now)=>hooks.current.send(t,now),stop:()=>hooks.current.stop(),exit:()=>hooks.current.exit(),bargeIn:()=>hooks.current.talkOver,
       answer:(p,a)=>hooks.current.answer(p,a),choose:(p,k)=>hooks.current.choose(p,k),
+      submit:()=>hooks.current.submit(),refresh:()=>hooks.current.refresh(),
       show:p=>setD(d=>({...d,...(p.phase && p.phase!=="error"?{error:""}:{}),...p})),
     });
     loop.current=l;l.start(view);
