@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { agentName, api, errorMessage, useStoredState, type ClaudeView } from "./api";
 import { activity, command, groupParts, heardNothing, newSpeech, reached, speechParts, type Speech, type SpeechState, userIds, withHandsFreeNote } from "./speech-text";
 import { SpeechDetector } from "./speech-detector";
-import { listenNative, nativeSpeech, releaseNativeAudio } from "./native-speech";
+import { holdNativeAudio, listenNative, nativeSpeech, releaseNativeAudio } from "./native-speech";
 import { answerPrompt, answerQuestion, describePrompt, describeQuestion, fullLabel, pendingPlan, plainLabel, promptDetails, questionDetails, questionHint, reviewAnswers, type Reply } from "./voice-answer";
 import type { Prompt, Question, QuestionAnswer } from "./api";
 
@@ -42,6 +42,27 @@ function beep(freqs:number[],ms=90) {
     at+=ms/1000;
   }
 }
+// iOS stops a backgrounded page unless it's playing sound, so while hands-free is in
+// the background the page plays noise too faint to hear (about -66 dBFS). Pure
+// silence doesn't count as playing.
+let keepAlive:AudioBufferSourceNode|null=null;
+function startKeepAlive():boolean {
+  if(!audio || keepAlive)return !!keepAlive;
+  try {
+    const buffer=audio.createBuffer(1,audio.sampleRate*2,audio.sampleRate);
+    const data=buffer.getChannelData(0);
+    for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*.0005;
+    const source=audio.createBufferSource();source.buffer=buffer;source.loop=true;
+    source.connect(audio.destination);source.start();
+    keepAlive=source;
+    return true;
+  } catch {return false;}
+}
+function stopKeepAlive() {
+  try {keepAlive?.stop();} catch {}
+  keepAlive=null;
+}
+
 const sentSound=()=>beep([660,880]), missedSound=()=>beep([440,330],120), errorSound=()=>beep([300,220],160);
 // You said stop: a clear falling pair, unlike any other sound here.
 const stopSound=()=>beep([784,392],110);
@@ -183,6 +204,8 @@ class Loop {
     this.log(`start working=${!!view?.working} messages=${view?.messages.length ?? 0}`);
     void this.keepAwake();
     document.addEventListener("visibilitychange",this.visible);
+    window.addEventListener("afkterm-speech",this.appNote);
+    holdNativeAudio(true);
     this.flush=setInterval(()=>this.send(),4000);
     this.ticker=setInterval(()=>this.whileWorking(),500);
     // Loads the Mac's voice now, so the first reply doesn't wait for it.
@@ -194,12 +217,21 @@ class Loop {
     this.closed=true;clearTimeout(this.settle);clearInterval(this.flush);clearInterval(this.ticker);
     this.listening?.abort();this.speaking?.abort();
     document.removeEventListener("visibilitychange",this.visible);
+    window.removeEventListener("afkterm-speech",this.appNote);
+    holdNativeAudio(false);stopKeepAlive();
     void this.lock?.release().catch(()=>{});
     this.wake?.();
   }
   private visible=()=>{
     this.log(`visibility ${document.visibilityState}`);
-    if(document.visibilityState==="visible")void this.keepAwake();
+    if(document.visibilityState==="visible"){stopKeepAlive();void this.keepAwake();}
+    else this.log(`keep-alive ${startKeepAlive()?"playing":"failed"} audio=${audio?.state ?? "none"}`);
+    this.send();
+  };
+  // What the iPhone app reports about the mic in the background.
+  private appNote=(e:globalThis.Event)=>{
+    const d=(e as CustomEvent<{type?:string;text?:string}>).detail;
+    if(d?.type==="note")this.log(`ios ${d.text ?? ""}`);
   };
   private async keepAwake() {
     try {this.lock=await navigator.wakeLock?.request("screen") ?? null;} catch {}

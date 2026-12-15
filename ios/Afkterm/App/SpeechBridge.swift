@@ -12,9 +12,14 @@ import WebKit
 //   {type: "final", text}           after stop; "" if nothing was heard
 //   {type: "error", message}        listening ended with a problem
 //   {type: "released"}              after release: the recording session is off
+//   {type: "note", text}            something for hands-free's log
 // release turns the recording session off now, before the page plays speech. While
 // it's on, playback goes through playAndRecord in measurement mode, which is quiet,
 // and turning it off partway through a reply makes the rest suddenly loud.
+// hold {on} says hands-free is on or off. While it's on and the app goes to the
+// background (the phone locks, or you switch to Maps), the mic and the audio session
+// stay on, because iOS won't let an app start the mic again from the background.
+// In the foreground nothing changes.
 // start can carry buzz: true for a small tap on the phone once it's recording.
 // Everything here runs on the main thread; audio and recognition callbacks hop back to it.
 final class SpeechBridge {
@@ -31,11 +36,22 @@ final class SpeechBridge {
     // Turns the audio session off a few seconds after the last recording.
     private var idle: DispatchWorkItem?
     private let buzz = UIImpactFeedbackGenerator(style: .light)
+    // The mic's buffers go to whichever recognition is listening, if any.
+    private let feed = Feed()
+    // Hands-free is on.
+    private var held = false
+    // Hands-free is on and the app is in the background: the mic keeps running.
+    private var background = false
 
     init() {
         // Set up front, so a press only has to switch it on. Setting the category
         // without activating it leaves other apps' audio alone.
         try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.leaving() }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.back() }
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in self?.interrupted(note) }
+        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in self?.engineChanged() }
     }
 
     func receive(_ body: Any) {
@@ -45,6 +61,7 @@ final class SpeechBridge {
         case "stop": stop()
         case "cancel": cancel()
         case "release": release()
+        case "hold": hold(body["on"] as? Bool ?? false)
         default: break
         }
     }
@@ -100,13 +117,10 @@ final class SpeechBridge {
         // On the phone when it can: no time limit, and nothing leaves the device.
         if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
 
-        let input = engine.inputNode
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0), block: makeTap(request) { [weak self] level in
+        feed.set(request) { [weak self] level in
             DispatchQueue.main.async { self?.heard(level, id: id) }
-        })
-        engine.prepare()
-        try engine.start()
+        }
+        try startEngine()
 
         transcript = ""
         self.request = request
@@ -119,12 +133,24 @@ final class SpeechBridge {
     }
 
     // Only changes the category when it differs: setting it again interrupts audio already playing.
+    // In the background the mic stays on while replies play, so it uses the default mode:
+    // measurement mode plays quietly.
     private func activateSession() throws {
         let audio = AVAudioSession.sharedInstance()
-        if audio.category != .playAndRecord || audio.mode != .measurement {
-            try audio.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
+        let mode: AVAudioSession.Mode = background ? .default : .measurement
+        if audio.category != .playAndRecord || (audio.mode != mode && !engine.isRunning) {
+            try audio.setCategory(.playAndRecord, mode: mode, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
         }
         try audio.setActive(true, options: .notifyOthersOnDeactivation)
+    }
+
+    private func startEngine() throws {
+        guard !engine.isRunning else { return }
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0), block: makeTap(feed))
+        engine.prepare()
+        try engine.start()
     }
 
     private func heard(_ level: Float, id: Int) {
@@ -187,6 +213,7 @@ final class SpeechBridge {
         transcript = ""
         // Left on for a little while, so the next press starts recording sooner.
         idle?.cancel()
+        if background { return }
         let off = DispatchWorkItem { [weak self] in
             guard let self, self.request == nil else { return }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -196,7 +223,7 @@ final class SpeechBridge {
     }
 
     private func release() {
-        if request == nil {
+        if request == nil && !background {
             idle?.cancel()
             idle = nil
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -205,8 +232,79 @@ final class SpeechBridge {
     }
 
     private func stopAudio() {
+        feed.set(nil, level: nil)
+        if background { return }
         if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
+    }
+
+    // MARK: Hands-free in the background
+
+    private func hold(_ on: Bool) {
+        held = on
+        if !on && background {
+            background = false
+            if request == nil {
+                stopAudio()
+                reset()
+            }
+        }
+    }
+
+    // Still in the foreground for a moment, which is the last chance to turn the mic on.
+    private func leaving() {
+        guard held, !background else { return }
+        background = true
+        idle?.cancel()
+        do {
+            try activateSession()
+            try startEngine()
+            note("background: mic kept on, mode \(AVAudioSession.sharedInstance().mode.rawValue)")
+        } catch {
+            background = false
+            note("background: couldn't keep the mic on: \(error.localizedDescription)")
+        }
+    }
+
+    private func back() {
+        guard background else { return }
+        background = false
+        note("foreground")
+        // Back to how the foreground works: the mic is on only while listening.
+        if request == nil {
+            stopAudio()
+            reset()
+        }
+    }
+
+    // A phone call, Siri or another app's audio took the session.
+    private func interrupted(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        if type == .began { return self.note("interrupted") }
+        guard background else { return self.note("interruption ended") }
+        do {
+            try AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
+            try startEngine()
+            self.note("interruption ended: mic back on")
+        } catch {
+            self.note("interruption ended: mic couldn't come back: \(error.localizedDescription)")
+        }
+    }
+
+    // The route changed (headphones, a call): the engine stops itself.
+    private func engineChanged() {
+        guard background || request != nil else { return }
+        do {
+            if !engine.isRunning { try startEngine() }
+            note("audio route changed: mic restarted")
+        } catch {
+            note("audio route changed: mic couldn't restart: \(error.localizedDescription)")
+        }
+    }
+
+    private func note(_ text: String) {
+        send(["type": "note", "text": text])
     }
 
     private func send(_ detail: [String: Any]) {
@@ -221,9 +319,31 @@ enum SpeechProblem: LocalizedError {
     var errorDescription: String? { "Speech recognition isn't available right now." }
 }
 
+// Where the mic's buffers go. The tap runs on the audio thread, so this is locked.
+private final class Feed {
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var level: ((Float) -> Void)?
+
+    func set(_ request: SFSpeechAudioBufferRecognitionRequest?, level: ((Float) -> Void)?) {
+        lock.lock()
+        self.request = request
+        self.level = level
+        lock.unlock()
+    }
+
+    func current() -> (SFSpeechAudioBufferRecognitionRequest, (Float) -> Void)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let request, let level else { return nil }
+        return (request, level)
+    }
+}
+
 // Built outside the class so the audio thread's closure carries no main-thread assumptions.
-private func makeTap(_ request: SFSpeechAudioBufferRecognitionRequest, level: @escaping (Float) -> Void) -> AVAudioNodeTapBlock {
+private func makeTap(_ feed: Feed) -> AVAudioNodeTapBlock {
     return { buffer, _ in
+        guard let (request, level) = feed.current() else { return }
         request.append(buffer)
         guard let samples = buffer.floatChannelData?[0] else { return }
         var peak: Float = 0

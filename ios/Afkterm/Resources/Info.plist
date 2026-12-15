@@ -45,6 +45,13 @@
 		<true/>
 	</dict>
 
+	<!-- Hands-free keeps listening and speaking when the phone locks or you switch
+	     to another app, such as Maps. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

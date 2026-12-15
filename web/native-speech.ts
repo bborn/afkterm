@@ -14,7 +14,9 @@ type Event=
   | {type:"level";level:number}
   | {type:"partial";text:string}
   | {type:"final";text:string}
-  | {type:"error";message:string};
+  | {type:"error";message:string}
+  | {type:"released"}
+  | {type:"note";text:string};
 type Handler={postMessage(body:unknown):void};
 const handler=()=>(window as unknown as {webkit?:{messageHandlers?:{afktermSpeech?:Handler}}}).webkit?.messageHandlers?.afktermSpeech;
 export const nativeSpeech=()=>!!(window as unknown as {afktermNative?:{speech?:boolean}}).afktermNative?.speech && !!handler();
@@ -33,6 +35,12 @@ export function releaseNativeAudio():Promise<void> {
     window.addEventListener("afkterm-speech",on);
     handler()?.postMessage({action:"release"});
   });
+}
+
+// Tells the app hands-free is on or off. While it's on, the app keeps the mic and
+// the audio session on when it goes to the background. Older apps ignore it.
+export function holdNativeAudio(on:boolean) {
+  if(nativeSpeech())handler()?.postMessage({action:"hold",on});
 }
 
 const join=(a:string,b:string)=>[a.trim(),b.trim()].filter(Boolean).join(" ");
