@@ -208,6 +208,34 @@ export function Composer({sessionId,mode,agent="Claude",disabled,sendNow=false,s
   }
 
   const voiceOn=voice.state!=="idle" || held;
+
+  // iOS starts its own long press on the box (the magnifier, text selection, the
+  // Paste menu) and focuses it, which gets in the way of holding to talk. While a
+  // hold can record, the touch's default is turned off, and a quick tap focuses the
+  // box by hand so the keyboard still opens. React's touch handlers can't do this:
+  // they're passive.
+  const holdable=useRef(false);
+  holdable.current=canHold();
+  function canHold() {return showMic && voice.state==="idle" && !disabled && !sending && !press.current;}
+  useEffect(()=>{
+    const el=input.current;if(!el)return;
+    let tap:{at:number;x:number;y:number}|null=null;
+    const start=(e:TouchEvent)=>{
+      tap=null;
+      if(!holdable.current || document.activeElement===el || e.touches.length!==1)return;
+      e.preventDefault();
+      const t=e.touches[0]!;tap={at:Date.now(),x:t.clientX,y:t.clientY};
+    };
+    const end=(e:TouchEvent)=>{
+      const t=tap;tap=null;
+      const touch=e.changedTouches[0];
+      if(!t || !touch || Date.now()-t.at>=HOLD_MS || Math.hypot(touch.clientX-t.x,touch.clientY-t.y)>=10)return;
+      el.focus();
+    };
+    el.addEventListener("touchstart",start,{passive:false});
+    el.addEventListener("touchend",end);
+    return ()=>{el.removeEventListener("touchstart",start);el.removeEventListener("touchend",end);};
+  },[voiceOn]);
   const talk=held || (showMic && !sending && !voiceOn);
   const seconds=`${Math.floor(voice.seconds/60)}:${String(voice.seconds%60).padStart(2,"0")}`;
 
