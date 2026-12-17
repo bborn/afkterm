@@ -1,6 +1,8 @@
 import { Linkify } from "./linkify";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Question, QuestionAnswer } from "./api";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 // Claude Code's AskUserQuestion dialog as a card. Every tap becomes one answer op
 // that the server turns into keys and checks against the screen.
@@ -35,6 +37,10 @@ export function QuestionCard({question:q,disabled,answer}:{question:Question;dis
     {/* Like bb's QuestionForm: tabs and footer stay put, everything between them scrolls and nothing is clipped. */}
     <div className="question-body" ref={body}>
     <p className="prompt-question"><Linkify text={q.prompt} /></p>
+    {q.drafts?.map(d=><details key={d.path} className="question-draft" open>
+      <summary>{d.path.split("/").pop()}</summary>
+      <div className="markdown"><Markdown remarkPlugins={[remarkGfm]}>{d.text}</Markdown></div>
+    </details>)}
 
     {q.review
       ?<div className="question-review">

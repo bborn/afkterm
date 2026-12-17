@@ -79,6 +79,8 @@ export const questionSchema = z.object({
   preview: z.string().optional(),
   notes: z.object({ text: z.string(), editing: z.boolean() }).optional(),
   review: z.object({ answers: z.array(z.object({ question: z.string(), answer: z.string() })), message: z.string() }).optional(),
+  // Drafts the agent opened beside the dialog with `ask-draft` (see server/ask-draft.ts).
+  drafts: z.array(z.object({ path: z.string(), text: z.string() })).optional(),
 });
 export type Question = z.infer<typeof questionSchema>;
 export const actionResult = z.object({ sessionId: sessionId.nullable() });

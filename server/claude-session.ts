@@ -8,6 +8,7 @@ import { processClaudeConfigDir } from "./claude-config";
 import { transcriptMessages, liveClaudePrompt, claudeWorking, claudeMode, claudeMenu } from "./claude-view";
 import { claudeQuestion } from "./question";
 import { quickReplies } from "./replies";
+import { pendingDrafts, readDrafts } from "./ask-draft";
 
 // What the screen says Claude is waiting on. An AskUserQuestion dialog gets its own
 // card, so it isn't also offered as a numbered prompt or an arrow-key menu.
@@ -54,7 +55,7 @@ async function tail(path:string):Promise<{text:string;partial:boolean;version:st
   } finally {await file.close();}
 }
 // The live view re-reads every second; skip re-parsing a transcript that has not changed.
-const parsed=new Map<string,{version:string;partial:boolean;messages:ClaudeView["messages"]}>();
+const parsed=new Map<string,{version:string;partial:boolean;messages:ClaudeView["messages"];drafts:string[]}>();
 const configRoots=new Map<string,string>();
 export async function claudeConfigForProcess(process:Process,signal:AbortSignal) {
   const key=`${process.pid}:${process.started}`;
@@ -64,7 +65,7 @@ export async function claudeConfigForProcess(process:Process,signal:AbortSignal)
   if(configRoots.size>128)configRoots.delete(configRoots.keys().next().value!);
   return root;
 }
-export async function readClaudeTranscript(process:Process,root:string,signal:AbortSignal,found?:(path:string)=>void):Promise<ClaudeView|null> {
+export async function readClaudeTranscript(process:Process,root:string,signal:AbortSignal,found?:(path:string)=>void):Promise<(ClaudeView&{drafts:string[]})|null> {
   const metadata=registrySchema.parse(JSON.parse(await readFile(join(root,"sessions",`${process.pid}.json`),"utf8")));
   if(metadata.pid!==process.pid || metadata.procStart.replace(/\s+/g," ").trim()!==process.started)return null;
   signal.throwIfAborted();
@@ -81,11 +82,11 @@ export async function readClaudeTranscript(process:Process,root:string,signal:Ab
   let messages=parsed.get(path)?.version===data.version?parsed.get(path)!.messages:null;
   if(!messages){
     messages=transcriptMessages(data.text,metadata.sessionId);
-    parsed.delete(path);parsed.set(path,{version:data.version,partial:data.partial,messages});
+    parsed.delete(path);parsed.set(path,{version:data.version,partial:data.partial,messages,drafts:pendingDrafts(data.text)});
     if(parsed.size>32)parsed.delete(parsed.keys().next().value!);
   }
   if(!messages.length)return null;
-  return {agent:"claude",source:"transcript",identity:metadata.sessionId,messages,working:false,menu:false,notice:data.partial || messages.length>=120?"Showing recent conversation history.":undefined};
+  return {agent:"claude",source:"transcript",identity:metadata.sessionId,messages,drafts:parsed.get(path)?.drafts ?? [],working:false,menu:false,notice:data.partial || messages.length>=120?"Showing recent conversation history.":undefined};
 }
 const psFields="pid=,ppid=,tty=,tpgid=,pgid=,lstart=,comm=";
 // Listing every process on macOS takes ~0.5s; restricting ps to the terminals we
@@ -120,10 +121,16 @@ export async function claudeViewFor(process:Process,text:string,signal:AbortSign
     const root=await claudeConfigForProcess(process,signal);
     const view=await readClaudeTranscript(process,root,signal,found);
     if(!view)return fallback;
+    const {drafts,...rest}=view;
     const live=liveClaudeState(text);
+    // A dialog that points at "the draft in the viewer" carries the draft, since the phone has no viewer.
+    if(live.question && drafts.length){
+      const read=await readDrafts(drafts);
+      if(read.length)live.question={...live.question,drafts:read};
+    }
     // Offer replies only while Claude is idle at its prompt, not mid-turn or in a dialog.
     const idle=!live.working && !live.prompt && !live.question && !live.menu;
-    return {...view,...live,...(idle?{replies:quickReplies(view.messages)}:{})};
+    return {...rest,...live,...(idle?{replies:quickReplies(view.messages)}:{})};
   } catch {return fallback;}
 }
 // A process's start time as `ps -o lstart=` prints it in UTC (the form Claude
