@@ -343,7 +343,9 @@ async function question(input:Extract<Action,{kind:"question"}>,signal:AbortSign
     type:text=>hc.type(id,text),
   },input.prompt,input.answer));
   answering.set(id,run);
-  try {await run;}
+  const started=Date.now();
+  try {await run;console.log(`question: ${id} ${input.answer.op} answered in ${Date.now()-started}ms`);}
+  catch(e){console.log(`question: ${id} ${input.answer.op} failed after ${Date.now()-started}ms: ${e instanceof Error?e.message:e}`);throw e;}
   finally {if(answering.get(id)===run)answering.delete(id);}
   return {sessionId:id};
 }
