@@ -21,8 +21,10 @@ const FIELD="textarea, input";
 const typing=()=>!!document.activeElement?.matches(FIELD);
 const dismissKeyboard=()=>{if(typing())(document.activeElement as HTMLElement).blur();};
 
+const ACTION_TIMEOUT_MS=20000;
+
 export function SessionView({sessionId,session,sessions,gone,back,open,refreshList}:{sessionId:string;session?:Session;sessions:Session[];gone:boolean;back:()=>void;open:(id:string)=>void;refreshList:()=>void}) {
-  const {preview,error,connected,refresh}=useLiveSession(sessionId);
+  const {preview,error,connected,refresh,expectUpdate}=useLiveSession(sessionId);
   // Looking at a Herdr agent clears its "done" on every Herdr client, once per turn,
   // and only while this page is really in front of you.
   const turn=session?.turn ?? null;
@@ -97,9 +99,21 @@ export function SessionView({sessionId,session,sessions,gone,back,open,refreshLi
 
   async function run(action:Parameters<typeof api.action>[1],after?:(id:string|null)=>void) {
     setBusy(true);setActionError("");
-    try {const result=await api.action(sessionId,action);after?.(result.sessionId);return true;}
-    catch(e){setActionError(errorMessage(e));return false;}
-    finally{setBusy(false);}
+    const started=Date.now();
+    if(action.kind==="question")expectUpdate("answering a question");
+    // A request that never comes back would leave every button disabled.
+    try {const result=await api.action(sessionId,action,AbortSignal.timeout(ACTION_TIMEOUT_MS));after?.(result.sessionId);return true;}
+    catch(e){
+      const timedOut=e instanceof DOMException && (e.name==="TimeoutError" || e.name==="AbortError");
+      void api.pageLog([`${action.kind} ${timedOut?"timed out":"failed"} after ${Date.now()-started}ms`]).catch(()=>{});
+      setActionError(timedOut?"The Mac didn't answer. Check the terminal, then try again.":errorMessage(e));
+      if(timedOut)void refresh().catch(()=>{});
+      return false;
+    }
+    finally{
+      setBusy(false);
+      if(Date.now()-started>5000)void api.pageLog([`${action.kind} took ${Date.now()-started}ms`]).catch(()=>{});
+    }
   }
   const key=(k:Key)=>void run({kind:"key",key:k});
   // Claude picks an option by its number. Codex and Antigravity menus move with the
@@ -198,7 +212,7 @@ export function SessionView({sessionId,session,sessions,gone,back,open,refreshLi
     <div className="dock">
       {working && <div className="working"><span className="spinner" aria-hidden="true" />{name} is working<button type="button" className="stop" disabled={busy} onClick={()=>key("escape")}>Stop</button></div>}
       {question && <QuestionCard question={question} disabled={busy} answer={answer=>run({kind:"question",prompt:question.prompt,answer})} />}
-      {prompt && <PromptCard key={prompt.text} prompt={prompt} name={name} disabled={busy} choose={k=>{setAnswered(prompt.text);void choose(prompt,k);}} />}
+      {prompt && <PromptCard key={prompt.text} prompt={prompt} name={name} disabled={busy} choose={k=>{setAnswered(prompt.text);expectUpdate("choosing");void choose(prompt,k);}} />}
       {claudeKeys
         ?<ChatKeys modes={(claude?.agent ?? "claude")==="claude"} mode={claude?.mode} menu={!!claude?.menu && !prompt && !question} busy={busy} expanded={chatKeysExpanded} setExpanded={setChatKeysExpanded} send={key} />
         :showKeys && <TerminalKeys busy={busy} send={key} />}

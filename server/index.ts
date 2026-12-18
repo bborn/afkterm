@@ -133,6 +133,12 @@ export function createApp({backend,auth,staticDir,voice=whisper,speaker=kokoro,f
       for(const event of events)console.log(`hands-free: ${event.replace(/[^\w .:=,/()-]/g,"")}`);
       return send(200,{});
     }
+    // What the page saw go wrong (a request that hung, a live connection that went quiet).
+    if(path==="/api/page-log" && method==="POST"){
+      const {events}=await json(req,z.object({events:z.array(z.string().max(120)).max(20)}));
+      for(const event of events)console.log(`page: ${event.replace(/[^\w .:=,/()-]/g,"")}`);
+      return send(200,{});
+    }
     if(path==="/api/new-window" && method==="POST")return send(200,await backend.action({kind:"new-window"},signal(req)));
     const match=/^\/api\/sessions\/([^/]+)\/([a-z-]+)$/.exec(path);
     if(!match)throw new HttpError(404,"Not found.");

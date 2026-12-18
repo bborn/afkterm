@@ -45,7 +45,7 @@ export const api={
   pushOff:()=>request<{}>("/api/push/off",{method:"POST"}),
   preview:(id:string)=>request<Preview>(`/api/sessions/${enc(id)}/preview`),
   skills:(id:string)=>request<InputOptions>(`/api/sessions/${enc(id)}/skills`),
-  action:(id:string,action:SessionAction)=>request<{sessionId:string|null}>(`/api/sessions/${enc(id)}/action`,{method:"POST",body:JSON.stringify(action)}),
+  action:(id:string,action:SessionAction,signal?:AbortSignal)=>request<{sessionId:string|null}>(`/api/sessions/${enc(id)}/action`,{method:"POST",body:JSON.stringify(action),signal}),
   newWindow:()=>request<{sessionId:string|null}>("/api/new-window",{method:"POST"}),
   sendClaude:(id:string,input:ClaudeSend)=>request<{sessionId:string|null}>(`/api/sessions/${enc(id)}/claude`,{method:"POST",body:JSON.stringify(input)}),
   speak:async(text:string,signal?:AbortSignal)=>{
@@ -55,6 +55,7 @@ export const api={
   },
   warmVoice:()=>request<{}>("/api/voice-warm",{method:"POST"}).catch(()=>({})),
   handsFreeLog:(events:string[])=>request<{}>("/api/hands-free-log",{method:"POST",body:JSON.stringify({events})}),
+  pageLog:(events:string[])=>request<{}>("/api/page-log",{method:"POST",body:JSON.stringify({events})}),
   transcribe:(audio:Blob)=>request<{text:string}>("/api/transcribe",{method:"POST",body:audio,headers:{"content-type":"application/octet-stream"}}),
   // Which of these paths exist on the Mac (relative ones start in the session's folder).
   fileStat:(id:string,paths:string[])=>request<{files:Record<string,FileInfo>}>(`/api/sessions/${enc(id)}/file-stat`,{method:"POST",body:JSON.stringify({paths})}),
@@ -140,6 +141,7 @@ export function useLiveSession(sessionId:string) {
   const [updatedAt,setUpdatedAt]=useState(0);
   const retry=useRef(0);
   const lastLive=useRef(0);
+  const reconnect=useRef(()=>{});
   useEffect(()=>{
     if(!visible)return;
     let socket:WebSocket|null=null,timer:ReturnType<typeof setTimeout>|undefined,stopped=false,heard=0,beats=false;
@@ -163,6 +165,7 @@ export function useLiveSession(sessionId:string) {
       };
     };
     connect();
+    reconnect.current=()=>{if(socket?.readyState===WebSocket.OPEN || socket?.readyState===WebSocket.CONNECTING)socket.close();};
     // The Mac sends something every few seconds. A phone that goes through a tunnel or
     // changes network can be left holding a connection that is dead but not closed,
     // and nothing reaches the page until it times out minutes later. Silence for
@@ -181,8 +184,21 @@ export function useLiveSession(sessionId:string) {
     if(lastLive.current>started)return;
     setPreview(next);setError("");remember(`preview:${sessionId}`,next);
   },[sessionId]);
-  return {preview,error,connected,updatedAt,refresh};
+  // After answering, the screen changes and the Mac sends it within a second. A phone can
+  // be left with a live connection that no longer delivers anything (Dec 18: the answered
+  // card stayed until the tab was opened again), so when nothing arrives, start over.
+  const expectUpdate=useCallback((what:string)=>{
+    const since=Date.now();
+    setTimeout(()=>{
+      if(lastLive.current>=since)return;
+      void api.pageLog([`no update 3s after ${what}, reconnecting`]).catch(()=>{});
+      reconnect.current();
+      void refresh().catch(()=>{});
+    },EXPECT_UPDATE_MS);
+  },[refresh]);
+  return {preview,error,connected,updatedAt,refresh,expectUpdate};
 }
+const EXPECT_UPDATE_MS=3000;
 
 export function useStoredState<T>(key:string,initial:T):[T,(value:T)=>void] {
   const [value,setValue]=useState<T>(()=>{
