@@ -201,7 +201,7 @@ class Loop {
     this.decision=decisionKey(decisionOf(view));
     // Only what Claude says from now on is read.
     for(const m of view?.messages ?? [])if(m.role==="assistant")this.heard.finished.add(m.id);
-    this.log(`start working=${!!view?.working} messages=${view?.messages.length ?? 0}`);
+    this.log(`start working=${!!view?.working} messages=${view?.messages.length ?? 0} app=${nativeSpeech()} talk-over=${this.hooks.bargeIn()}`);
     void this.keepAwake();
     document.addEventListener("visibilitychange",this.visible);
     window.addEventListener("afkterm-speech",this.appNote);
@@ -336,6 +336,12 @@ class Loop {
       } catch(e) {
         errorSound();
         this.log(`error ${errorMessage(e).slice(0,80)}`);
+        if(!this.noMacVoice && nativeSpeech() && /Voice input isn't set up/.test(errorMessage(e))){
+          this.noMacVoice=true;
+          this.log("talk-over off: no whisper on the Mac, using the phone's listening");
+          await this.sayOnce("Talk over needs voice input set up on the Mac, so I'm listening on the phone instead. Say that again.");
+          continue;
+        }
         if(e instanceof DOMException && e.name==="NotAllowedError"){
           this.hooks.show({phase:"error",error:"Microphone access was denied. Allow it for this site, then turn hands-free on again."});
           return;
@@ -408,7 +414,9 @@ class Loop {
   }
   // The phone's recognition in the app, unless you talk over Claude: that needs the
   // mic open while it speaks, with echo cancelling, which the browser's recording has.
-  private native() {return nativeSpeech() && !this.hooks.bargeIn();}
+  // Talk over records for whisper on the Mac; without it set up there, the phone listens instead.
+  private native() {return nativeSpeech() && (!this.hooks.bargeIn() || this.noMacVoice);}
+  private noMacVoice=false;
   // One thing you say, as text: null when nothing was said or listening was called off.
   private async hear():Promise<string|null> {
     if(!this.native()){
